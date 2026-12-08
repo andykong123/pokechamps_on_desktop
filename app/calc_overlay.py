@@ -40,7 +40,7 @@ DEFENDER_SLOT_REL = (0.28, 0.450)
 EXPANDED_ATTACKER_TAB_REL = (0.13, 0.095)
 EXPANDED_DEFENDER_TAB_REL = (0.38, 0.095)
 EXPANDED_DAMAGE_TAB_REL = (0.63, 0.095)
-EXPANDED_POKEMON_SLOT_REL = (0.45, 0.215)
+EXPANDED_POKEMON_SLOT_REL = (0.45, 0.196)
 
 
 def is_calc_expanded_mode(calc_hwnd: int) -> bool:
@@ -82,9 +82,11 @@ def fill_calc_pokemon(
     if expanded:
         if attacker:
             click_relative_in_window(calc_hwnd, *EXPANDED_ATTACKER_TAB_REL)
+            time.sleep(0.22)
             click_and_paste_in_window(calc_hwnd, *EXPANDED_POKEMON_SLOT_REL, attacker)
         if defender:
             click_relative_in_window(calc_hwnd, *EXPANDED_DEFENDER_TAB_REL)
+            time.sleep(0.22)
             click_and_paste_in_window(calc_hwnd, *EXPANDED_POKEMON_SLOT_REL, defender)
         if go_to_damage_tab and (attacker or defender):
             click_relative_in_window(calc_hwnd, *EXPANDED_DAMAGE_TAB_REL)
