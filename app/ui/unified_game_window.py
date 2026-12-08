@@ -10,11 +10,10 @@ from typing import Callable
 import customtkinter as ctk
 
 from app.calc_overlay import (
-    ATTACKER_SLOT_REL,
     CALC_WINDOW_TITLE,
     DEFAULT_CALC_WIDTH,
-    DEFENDER_SLOT_REL,
     DamageCalcOverlay,
+    fill_calc_pokemon,
 )
 from app.icon_matcher import PokemonIconMatcher, detect_active_video_rect
 from app.win32_helper import (
@@ -342,22 +341,17 @@ class UnifiedGameWindow(ctk.CTkToplevel):
                         ),
                     )
 
-                # Auto-fill into embedded damage-calc.com panel (Defender first, then Attacker)
-                if self._calc_visible and self._calc_hwnd:
-                    if opp_final:
-                        click_and_paste_in_window(
-                            self._calc_hwnd,
-                            DEFENDER_SLOT_REL[0],
-                            DEFENDER_SLOT_REL[1],
-                            opp_final,
-                        )
-                    if plr_final:
-                        click_and_paste_in_window(
-                            self._calc_hwnd,
-                            ATTACKER_SLOT_REL[0],
-                            ATTACKER_SLOT_REL[1],
-                            plr_final,
-                        )
+                # Auto-fill into embedded damage-calc.com panel (auto-detects Compact vs Expanded mode)
+                if self._calc_visible and self._calc_hwnd and (opp_final or plr_final):
+                    mode = fill_calc_pokemon(
+                        self._calc_hwnd,
+                        attacker=plr_final,
+                        defender=opp_final,
+                        go_to_damage_tab=True,
+                    )
+                    if self._on_log:
+                        mode_ko = "확장 모드(대미지 탭 이동)" if mode == "expanded" else "간단 모드"
+                        self._on_log(f"[계산기 반영] {mode_ko}로 자동 입력 완료")
             finally:
                 self._scan_in_flight = False
                 if not self._closed:
@@ -417,10 +411,14 @@ class UnifiedGameWindow(ctk.CTkToplevel):
     def _quick_fill(self, side: str, species_name: str) -> None:
         if not self._calc_visible or not self._calc_hwnd:
             return
-        slot = ATTACKER_SLOT_REL if side == "attacker" else DEFENDER_SLOT_REL
 
         def _worker() -> None:
-            click_and_paste_in_window(self._calc_hwnd, slot[0], slot[1], species_name)
+            fill_calc_pokemon(
+                self._calc_hwnd,
+                attacker=species_name if side == "attacker" else "",
+                defender=species_name if side == "defender" else "",
+                go_to_damage_tab=True,
+            )
             if self._on_log:
                 self._on_log(f"[계산기] {side} → {species_name} 반영")
 

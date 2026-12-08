@@ -539,6 +539,36 @@ def set_clipboard_text(text: str) -> bool:
         user32.CloseClipboard()
 
 
+def click_relative_in_window(hwnd: int, rel_x: float, rel_y: float) -> bool:
+    """Left-click a relative (x, y) point inside a top-level or WS_CHILD window."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    rect = get_window_rect(hwnd, visible_frame=False)
+    if rect is None:
+        return False
+    left, top, width, height = rect
+    target_x = int(left + width * rel_x)
+    target_y = int(top + height * rel_y)
+    try:
+        user32 = ctypes.windll.user32
+        root = get_root_hwnd(hwnd)
+        if root:
+            user32.SetForegroundWindow(root)
+        time.sleep(0.04)
+        user32.SetCursorPos(target_x, target_y)
+        time.sleep(0.03)
+        _send_inputs(
+            [
+                INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTDOWN)),
+                INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTUP)),
+            ]
+        )
+        time.sleep(0.14)
+        return True
+    except OSError:
+        return False
+
+
 def click_and_paste_in_window(
     hwnd: int, rel_x: float, rel_y: float, text: str
 ) -> bool:

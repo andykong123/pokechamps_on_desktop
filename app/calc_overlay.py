@@ -8,9 +8,13 @@ import time
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
+from PIL import ImageGrab
+
 from app.paths import get_app_dir
 from app.win32_helper import (
     click_and_paste_in_window,
+    click_relative_in_window,
     close_window,
     find_window_by_title,
     get_virtual_screen_bounds,
@@ -28,9 +32,69 @@ MIN_CALC_WIDTH = 360
 CALC_GAP_PX = 0
 OPACITY_STEPS = (100, 90, 78)
 
-# Relative (x, y) click targets inside damage-calc.com panel for Attacker / Defender search
+# Compact mode (간단 모드) relative (x, y) click targets
 ATTACKER_SLOT_REL = (0.28, 0.145)
 DEFENDER_SLOT_REL = (0.28, 0.450)
+
+# Expanded mode (확장 모드) relative (x, y) tab & slot targets
+EXPANDED_ATTACKER_TAB_REL = (0.13, 0.095)
+EXPANDED_DEFENDER_TAB_REL = (0.38, 0.095)
+EXPANDED_DAMAGE_TAB_REL = (0.63, 0.095)
+EXPANDED_POKEMON_SLOT_REL = (0.45, 0.215)
+
+
+def is_calc_expanded_mode(calc_hwnd: int) -> bool:
+    """Auto-detect whether damage-calc.com is in Expanded (4-tab) vs Compact mode."""
+    rect = get_window_rect(calc_hwnd, visible_frame=False)
+    if rect is None:
+        return False
+    left, top, width, height = rect
+    # In Compact mode, the crimson '공격측' header sits at y=0.078..0.118 on the left side.
+    # In Expanded mode, that band is the neutral gray/black 4-tab bar ('공격측 | 방어측 | 대미지 | 스피드').
+    x1 = left + int(width * 0.02)
+    y1 = top + int(height * 0.078)
+    x2 = left + int(width * 0.28)
+    y2 = top + int(height * 0.118)
+    if x2 <= x1 + 4 or y2 <= y1 + 4:
+        return False
+    try:
+        strip = np.array(
+            ImageGrab.grab(bbox=(x1, y1, x2, y2), all_screens=True).convert("RGB")
+        )
+        red_pixels = (strip[:, :, 0] > 165) & (strip[:, :, 1] < 105) & (strip[:, :, 2] < 105)
+        is_compact = int(red_pixels.sum()) >= 6
+        return not is_compact
+    except Exception:
+        return False
+
+
+def fill_calc_pokemon(
+    calc_hwnd: int,
+    *,
+    attacker: str = "",
+    defender: str = "",
+    go_to_damage_tab: bool = True,
+) -> str:
+    """Enter attacker/defender into damage-calc.com in either Compact or Expanded mode."""
+    if not calc_hwnd:
+        return "none"
+    expanded = is_calc_expanded_mode(calc_hwnd)
+    if expanded:
+        if attacker:
+            click_relative_in_window(calc_hwnd, *EXPANDED_ATTACKER_TAB_REL)
+            click_and_paste_in_window(calc_hwnd, *EXPANDED_POKEMON_SLOT_REL, attacker)
+        if defender:
+            click_relative_in_window(calc_hwnd, *EXPANDED_DEFENDER_TAB_REL)
+            click_and_paste_in_window(calc_hwnd, *EXPANDED_POKEMON_SLOT_REL, defender)
+        if go_to_damage_tab and (attacker or defender):
+            click_relative_in_window(calc_hwnd, *EXPANDED_DAMAGE_TAB_REL)
+        return "expanded"
+
+    if defender:
+        click_and_paste_in_window(calc_hwnd, *DEFENDER_SLOT_REL, defender)
+    if attacker:
+        click_and_paste_in_window(calc_hwnd, *ATTACKER_SLOT_REL, attacker)
+    return "compact"
 
 
 def run_calc_overlay_process() -> None:
