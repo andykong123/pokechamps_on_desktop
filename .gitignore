@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# Local user config (contains local LAN IP/port & window layout)
+config.json
+config.json.tmp
+
+# Official scrcpy release binaries (user places locally in bin/)
+bin/*
+!bin/README.txt

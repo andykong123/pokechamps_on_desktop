@@ -1,0 +1,732 @@
+"""Main CustomTkinter window for Pokémon Champions PC Launcher."""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+
+import customtkinter as ctk
+
+from app.config_manager import ConfigManager
+from app.device_manager import AndroidDevice, DeviceManager
+from app.paths import check_required_binaries, get_bin_dir
+from app.presets import (
+    DEFAULT_PRESET_KEY,
+    DEFAULT_WINDOW_TITLE,
+    PRESETS,
+    LaunchOptions,
+)
+from app.ui.log_console import LogConsole
+
+BG_COLOR = "#0B1120"
+CARD_COLOR = "#131C31"
+BORDER_COLOR = "#24324B"
+TEXT_PRIMARY = "#F8FAFC"
+TEXT_MUTED = "#94A3B8"
+ACCENT_BLUE = "#2563EB"
+ACCENT_BLUE_HOVER = "#1D4ED8"
+ACCENT_GREEN = "#059669"
+ACCENT_GREEN_HOVER = "#047857"
+ACCENT_RED = "#DC2626"
+ACCENT_RED_HOVER = "#B91C1C"
+ACCENT_AMBER = "#D97706"
+
+BASE_WINDOW_WIDTH = 660
+COMPACT_WINDOW_HEIGHT = 635
+EXPANDED_WINDOW_HEIGHT = 825
+POLL_INTERVAL_MS = 3000
+
+
+class LauncherApp(ctk.CTk):
+    """Lightweight local desktop launcher for playing Pokémon Champions via scrcpy."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("blue")
+
+        self.config_mgr = ConfigManager()
+        self.device_mgr = DeviceManager(
+            on_log=self._schedule_log,
+            on_scrcpy_state_change=self._schedule_scrcpy_state,
+            on_window_geometry=self._schedule_save_geometry,
+        )
+
+        self._devices: list[AndroidDevice] = []
+        self._device_map: dict[str, AndroidDevice] = {}
+        self._poll_in_flight = False
+        self._closing = False
+
+        self.title("Pokémon Champions PC Launcher")
+        self.configure(fg_color=BG_COLOR)
+        self.minsize(BASE_WINDOW_WIDTH, COMPACT_WINDOW_HEIGHT)
+
+        initial_height = (
+            EXPANDED_WINDOW_HEIGHT
+            if self.config_mgr.console_expanded
+            else COMPACT_WINDOW_HEIGHT
+        )
+        self.geometry(f"{BASE_WINDOW_WIDTH}x{initial_height}")
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        self._build_ui()
+        self._load_saved_state()
+        self._refresh_binary_status()
+        self._schedule_log("[시작] 로컬 전용 모드 활성화 (외부 네트워크 전송 없음)")
+        self._trigger_device_poll(manual=True)
+        self.after(POLL_INTERVAL_MS, self._poll_loop)
+
+    # ------------------------------------------------------------------ UI Build
+
+    def _build_ui(self) -> None:
+        self._root_container = ctk.CTkFrame(self, fg_color="transparent")
+        self._root_container.pack(fill="both", expand=True, padx=18, pady=16)
+
+        self._build_header()
+        self._build_binary_warning_banner()
+        self._build_device_section()
+        self._build_wireless_section()
+        self._build_options_section()
+        self._build_action_bar()
+        self._build_console_section()
+
+    def _build_header(self) -> None:
+        header = ctk.CTkFrame(self._root_container, fg_color="transparent")
+        header.pack(fill="x", pady=(0, 10))
+
+        title_col = ctk.CTkFrame(header, fg_color="transparent")
+        title_col.pack(side="left", fill="x", expand=True)
+
+        ctk.CTkLabel(
+            title_col,
+            text="Pokémon Champions PC",
+            font=ctk.CTkFont(family="Malgun Gothic", size=20, weight="bold"),
+            text_color=TEXT_PRIMARY,
+            anchor="w",
+        ).pack(anchor="w")
+
+        ctk.CTkLabel(
+            title_col,
+            text="로컬 adb / scrcpy 전용 경량 런처 · 외부 통신 없음",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11),
+            text_color=TEXT_MUTED,
+            anchor="w",
+        ).pack(anchor="w")
+
+        self._bin_badge = ctk.CTkLabel(
+            header,
+            text="bin/ 확인 중...",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            fg_color="#1E293B",
+            text_color=TEXT_MUTED,
+            corner_radius=8,
+            padx=10,
+            pady=4,
+        )
+        self._bin_badge.pack(side="right", anchor="center")
+
+    def _build_binary_warning_banner(self) -> None:
+        self._bin_warning = ctk.CTkFrame(
+            self._root_container,
+            fg_color="#2A1C0A",
+            border_width=1,
+            border_color=ACCENT_AMBER,
+            corner_radius=10,
+        )
+        self._bin_warning_label = ctk.CTkLabel(
+            self._bin_warning,
+            text="",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11),
+            text_color="#FDE68A",
+            justify="left",
+            anchor="w",
+        )
+        self._bin_warning_label.pack(side="left", fill="x", expand=True, padx=12, pady=8)
+
+        ctk.CTkButton(
+            self._bin_warning,
+            text="bin 폴더 열기",
+            width=96,
+            height=28,
+            fg_color=ACCENT_AMBER,
+            hover_color="#B45309",
+            text_color="#FFFFFF",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            command=self._open_bin_folder,
+        ).pack(side="right", padx=10, pady=8)
+
+    def _build_device_section(self) -> None:
+        card = self._make_card("1. 연결된 안드로이드 기기")
+
+        top_row = ctk.CTkFrame(card, fg_color="transparent")
+        top_row.pack(fill="x", padx=14, pady=(0, 8))
+
+        self._status_dot = ctk.CTkLabel(
+            top_row,
+            text="● 대기 중",
+            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
+            text_color=TEXT_MUTED,
+        )
+        self._status_dot.pack(side="left")
+
+        self._refresh_btn = ctk.CTkButton(
+            top_row,
+            text="새로고침",
+            width=76,
+            height=26,
+            fg_color="#1E293B",
+            hover_color="#334155",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Malgun Gothic", size=11),
+            command=lambda: self._trigger_device_poll(manual=True),
+        )
+        self._refresh_btn.pack(side="right")
+
+        self._device_var = ctk.StringVar(value="연결된 기기 없음")
+        self._device_menu = ctk.CTkOptionMenu(
+            card,
+            variable=self._device_var,
+            values=["연결된 기기 없음"],
+            fg_color="#1E293B",
+            button_color="#334155",
+            button_hover_color="#475569",
+            dropdown_fg_color="#1E293B",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Malgun Gothic", size=12),
+            height=34,
+            command=self._on_device_selected,
+        )
+        self._device_menu.pack(fill="x", padx=14, pady=(0, 12))
+
+    def _build_wireless_section(self) -> None:
+        card = self._make_card("2. Android 11+ 무선 디버깅")
+
+        # Row 1: Pairing (one-time)
+        pair_row = ctk.CTkFrame(card, fg_color="transparent")
+        pair_row.pack(fill="x", padx=14, pady=(0, 8))
+
+        self._pair_ip_entry = ctk.CTkEntry(
+            pair_row,
+            placeholder_text="페어링 IP:포트 (예: 192.168.0.10:37123)",
+            fg_color="#0F172A",
+            border_color=BORDER_COLOR,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Malgun Gothic", size=12),
+            height=32,
+        )
+        self._pair_ip_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self._pair_code_entry = ctk.CTkEntry(
+            pair_row,
+            placeholder_text="6자리 코드",
+            width=110,
+            fg_color="#0F172A",
+            border_color=BORDER_COLOR,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Consolas", size=12),
+            height=32,
+        )
+        self._pair_code_entry.pack(side="left", padx=(0, 6))
+
+        self._pair_btn = ctk.CTkButton(
+            pair_row,
+            text="페어링",
+            width=84,
+            height=32,
+            fg_color="#334155",
+            hover_color="#475569",
+            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
+            command=self._on_pair_clicked,
+        )
+        self._pair_btn.pack(side="right")
+
+        # Row 2: Connect + One-click tcpip
+        conn_row = ctk.CTkFrame(card, fg_color="transparent")
+        conn_row.pack(fill="x", padx=14, pady=(0, 12))
+
+        self._connect_ip_entry = ctk.CTkEntry(
+            conn_row,
+            placeholder_text="연결 IP:포트 (예: 192.168.0.10:5555)",
+            fg_color="#0F172A",
+            border_color=BORDER_COLOR,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Malgun Gothic", size=12),
+            height=32,
+        )
+        self._connect_ip_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        self._connect_btn = ctk.CTkButton(
+            conn_row,
+            text="무선 연결",
+            width=88,
+            height=32,
+            fg_color=ACCENT_BLUE,
+            hover_color=ACCENT_BLUE_HOVER,
+            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
+            command=self._on_connect_clicked,
+        )
+        self._connect_btn.pack(side="left", padx=(0, 6))
+
+        self._tcpip_btn = ctk.CTkButton(
+            conn_row,
+            text="원클릭 --tcpip",
+            width=116,
+            height=32,
+            fg_color="#0F766E",
+            hover_color="#115E59",
+            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
+            command=self._on_tcpip_clicked,
+        )
+        self._tcpip_btn.pack(side="right")
+
+    def _build_options_section(self) -> None:
+        card = self._make_card("3. 포켓몬 챔피언스 최적화 실행 옵션")
+
+        # Preset row
+        preset_row = ctk.CTkFrame(card, fg_color="transparent")
+        preset_row.pack(fill="x", padx=14, pady=(0, 10))
+
+        ctk.CTkLabel(
+            preset_row,
+            text="화질 / 프레임 프리셋",
+            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
+            text_color=TEXT_PRIMARY,
+        ).pack(side="left", padx=(0, 12))
+
+        self._preset_label_to_key = {p.label: p.key for p in PRESETS.values()}
+        self._preset_key_to_label = {p.key: p.label for p in PRESETS.values()}
+
+        self._preset_var = ctk.StringVar(value=PRESETS[DEFAULT_PRESET_KEY].label)
+        self._preset_menu = ctk.CTkOptionMenu(
+            preset_row,
+            variable=self._preset_var,
+            values=list(self._preset_label_to_key.keys()),
+            fg_color="#1E293B",
+            button_color="#334155",
+            button_hover_color="#475569",
+            dropdown_fg_color="#1E293B",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Malgun Gothic", size=12),
+            height=32,
+            command=self._on_option_changed,
+        )
+        self._preset_menu.pack(side="left", fill="x", expand=True)
+
+        # Checkboxes 2x2 grid
+        grid = ctk.CTkFrame(card, fg_color="transparent")
+        grid.pack(fill="x", padx=14, pady=(0, 8))
+        grid.grid_columnconfigure(0, weight=1)
+        grid.grid_columnconfigure(1, weight=1)
+
+        self._screen_off_var = ctk.BooleanVar(value=True)
+        self._stay_awake_var = ctk.BooleanVar(value=True)
+        self._audio_var = ctk.BooleanVar(value=True)
+        self._always_on_top_var = ctk.BooleanVar(value=False)
+
+        cb_font = ctk.CTkFont(family="Malgun Gothic", size=12)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="스마트폰 화면 끄기 (-S)",
+            variable=self._screen_off_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=0, column=0, sticky="w", pady=4)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="화면 꺼짐 방지 (--stay-awake)",
+            variable=self._stay_awake_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=0, column=1, sticky="w", pady=4)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="오디오 PC 전송 활성화",
+            variable=self._audio_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=1, column=0, sticky="w", pady=4)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="창 항상 위에 고정 (--always-on-top)",
+            variable=self._always_on_top_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=1, column=1, sticky="w", pady=4)
+
+        # Window geometry info row
+        geom_row = ctk.CTkFrame(card, fg_color="transparent")
+        geom_row.pack(fill="x", padx=14, pady=(2, 10))
+
+        self._geom_label = ctk.CTkLabel(
+            geom_row,
+            text="",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11),
+            text_color=TEXT_MUTED,
+            anchor="w",
+        )
+        self._geom_label.pack(side="left", fill="x", expand=True)
+
+        ctk.CTkButton(
+            geom_row,
+            text="창 위치 초기화",
+            width=92,
+            height=24,
+            fg_color="#1E293B",
+            hover_color="#334155",
+            text_color=TEXT_MUTED,
+            font=ctk.CTkFont(family="Malgun Gothic", size=11),
+            command=self._reset_window_geometry,
+        ).pack(side="right")
+
+    def _build_action_bar(self) -> None:
+        self._launch_btn = ctk.CTkButton(
+            self._root_container,
+            text="▶  포켓몬 챔피언스 실행 (scrcpy)",
+            height=46,
+            corner_radius=12,
+            fg_color=ACCENT_GREEN,
+            hover_color=ACCENT_GREEN_HOVER,
+            font=ctk.CTkFont(family="Malgun Gothic", size=15, weight="bold"),
+            command=self._on_launch_clicked,
+        )
+        self._launch_btn.pack(fill="x", pady=(4, 12))
+
+    def _build_console_section(self) -> None:
+        self._console = LogConsole(
+            self._root_container,
+            expanded=self.config_mgr.console_expanded,
+            on_toggle=self._on_console_toggled,
+        )
+        self._console.pack(fill="both", expand=True)
+
+    def _make_card(self, title: str) -> ctk.CTkFrame:
+        card = ctk.CTkFrame(
+            self._root_container,
+            fg_color=CARD_COLOR,
+            border_width=1,
+            border_color=BORDER_COLOR,
+            corner_radius=12,
+        )
+        card.pack(fill="x", pady=(0, 10))
+
+        ctk.CTkLabel(
+            card,
+            text=title,
+            font=ctk.CTkFont(family="Malgun Gothic", size=13, weight="bold"),
+            text_color="#CBD5E1",
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(10, 8))
+        return card
+
+    # --------------------------------------------------------------- State Sync
+
+    def _load_saved_state(self) -> None:
+        if self.config_mgr.last_pair_ip_port:
+            self._pair_ip_entry.insert(0, self.config_mgr.last_pair_ip_port)
+        if self.config_mgr.last_connect_ip_port:
+            self._connect_ip_entry.insert(0, self.config_mgr.last_connect_ip_port)
+
+        opts = self.config_mgr.get_launch_options()
+        preset_label = self._preset_key_to_label.get(
+            opts.preset, PRESETS[DEFAULT_PRESET_KEY].label
+        )
+        self._preset_var.set(preset_label)
+        self._screen_off_var.set(opts.turn_screen_off)
+        self._stay_awake_var.set(opts.stay_awake)
+        self._audio_var.set(opts.enable_audio)
+        self._always_on_top_var.set(opts.always_on_top)
+        self._update_geometry_label()
+
+    def _collect_launch_options(self) -> LaunchOptions:
+        saved = self.config_mgr.get_launch_options()
+        preset_key = self._preset_label_to_key.get(
+            self._preset_var.get(), DEFAULT_PRESET_KEY
+        )
+        return LaunchOptions(
+            preset=preset_key,
+            turn_screen_off=self._screen_off_var.get(),
+            stay_awake=self._stay_awake_var.get(),
+            enable_audio=self._audio_var.get(),
+            always_on_top=self._always_on_top_var.get(),
+            window_title=saved.window_title or DEFAULT_WINDOW_TITLE,
+            window_x=saved.window_x,
+            window_y=saved.window_y,
+            window_width=saved.window_width,
+            window_height=saved.window_height,
+        )
+
+    def _on_option_changed(self, *_args: object) -> None:
+        self.config_mgr.update_launch_options(self._collect_launch_options())
+
+    def _update_geometry_label(self) -> None:
+        opts = self.config_mgr.get_launch_options()
+        if all(
+            v is not None
+            for v in (opts.window_x, opts.window_y, opts.window_width, opts.window_height)
+        ):
+            geom_text = (
+                f'창 제목: "{opts.window_title}" · 저장된 위치 '
+                f"({opts.window_x}, {opts.window_y}) / {opts.window_width}×{opts.window_height}"
+            )
+        else:
+            geom_text = f'창 제목: "{opts.window_title}" · 창 위치/크기 자동 기억 대기 중'
+        self._geom_label.configure(text=geom_text)
+
+    def _reset_window_geometry(self) -> None:
+        self.config_mgr.save_window_geometry(None, None, None, None)
+        self._update_geometry_label()
+        self._schedule_log("[설정] 저장된 scrcpy 창 위치 및 크기를 초기화했습니다.")
+
+    def _refresh_binary_status(self) -> bool:
+        ok, missing = check_required_binaries()
+        if ok:
+            self._bin_badge.configure(
+                text="bin/ 준비됨", fg_color="#064E3B", text_color="#6EE7B7"
+            )
+            self._bin_warning.pack_forget()
+        else:
+            self._bin_badge.configure(
+                text="bin/ 파일 누락", fg_color="#78350F", text_color="#FDE68A"
+            )
+            missing_str = ", ".join(missing)
+            self._bin_warning_label.configure(
+                text=f"공식 scrcpy 릴리즈 파일 누락: {missing_str}\n"
+                f"위치: {get_bin_dir()}"
+            )
+            self._bin_warning.pack(
+                fill="x", pady=(0, 10), after=self._root_container.winfo_children()[0]
+            )
+        return ok
+
+    def _open_bin_folder(self) -> None:
+        bin_dir = get_bin_dir()
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(str(bin_dir))
+
+    # ------------------------------------------------------------ Device Polling
+
+    def _poll_loop(self) -> None:
+        if self._closing:
+            return
+        self._trigger_device_poll(manual=False)
+        self.after(POLL_INTERVAL_MS, self._poll_loop)
+
+    def _trigger_device_poll(self, *, manual: bool) -> None:
+        if self._poll_in_flight:
+            return
+        self._poll_in_flight = True
+
+        def _worker() -> None:
+            try:
+                devices = self.device_mgr.list_devices(log_command=manual)
+                self.after(0, lambda: self._apply_device_list(devices))
+            finally:
+                self._poll_in_flight = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_device_list(self, devices: list[AndroidDevice]) -> None:
+        self._refresh_binary_status()
+        prev_selected = self._device_var.get()
+        self._devices = devices
+        self._device_map = {d.display_label: d for d in devices}
+
+        if not devices:
+            self._device_menu.configure(values=["연결된 기기 없음"])
+            self._device_var.set("연결된 기기 없음")
+            self._status_dot.configure(
+                text="● 연결된 기기 없음 (USB 연결 또는 무선 연결 필요)",
+                text_color=TEXT_MUTED,
+            )
+            return
+
+        labels = list(self._device_map.keys())
+        self._device_menu.configure(values=labels)
+        if prev_selected in self._device_map:
+            self._device_var.set(prev_selected)
+        else:
+            self._device_var.set(labels[0])
+
+        self._update_selected_device_status()
+
+    def _on_device_selected(self, _value: str) -> None:
+        self._update_selected_device_status()
+
+    def _get_selected_device(self) -> AndroidDevice | None:
+        return self._device_map.get(self._device_var.get())
+
+    def _update_selected_device_status(self) -> None:
+        device = self._get_selected_device()
+        if device is None:
+            self._status_dot.configure(text="● 연결된 기기 없음", text_color=TEXT_MUTED)
+            return
+        if device.is_ready:
+            self._status_dot.configure(
+                text=f"● 연결됨 ({device.connection_type}) · {device.model}",
+                text_color="#34D399",
+            )
+        else:
+            self._status_dot.configure(
+                text=f"● 상태 확인 필요 ({device.state}) · 스마트폰에서 디버깅 허용을 확인하세요",
+                text_color="#FBBF24",
+            )
+
+    # ------------------------------------------------------------ User Actions
+
+    def _on_pair_clicked(self) -> None:
+        ip_port = self._pair_ip_entry.get().strip()
+        code = self._pair_code_entry.get().strip()
+        if not ip_port or not code:
+            self._schedule_log("[안내] 페어링 IP:포트와 6자리 페어링 코드를 모두 입력하세요.")
+            return
+
+        self._pair_btn.configure(state="disabled", text="진행 중...")
+
+        def _worker() -> None:
+            ok, msg = self.device_mgr.pair_device(ip_port, code)
+
+            def _done() -> None:
+                self._pair_btn.configure(state="normal", text="페어링")
+                if ok:
+                    self.config_mgr.last_pair_ip_port = ip_port
+                    self._pair_code_entry.delete(0, "end")
+                    self._schedule_log("[성공] 무선 디버깅 페어링이 완료되었습니다.")
+                else:
+                    self._schedule_log(f"[실패] 페어링 실패: {msg}")
+
+            self.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_connect_clicked(self) -> None:
+        ip_port = self._connect_ip_entry.get().strip()
+        if not ip_port:
+            self._schedule_log("[안내] 연결할 무선 디버깅 IP:포트를 입력하세요.")
+            return
+
+        self._connect_btn.configure(state="disabled", text="연결 중...")
+
+        def _worker() -> None:
+            ok, msg = self.device_mgr.connect_device(ip_port)
+
+            def _done() -> None:
+                self._connect_btn.configure(state="normal", text="무선 연결")
+                if ok:
+                    self.config_mgr.last_connect_ip_port = ip_port
+                    self._schedule_log(
+                        f"[성공] 무선 연결 완료 및 config.json 저장 ({ip_port})"
+                    )
+                    self._trigger_device_poll(manual=False)
+                else:
+                    self._schedule_log(f"[실패] 무선 연결 실패: {msg}")
+
+            self.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_tcpip_clicked(self) -> None:
+        if self.device_mgr.is_scrcpy_running:
+            self._schedule_log("[안내] 이미 scrcpy가 실행 중입니다. 먼저 중지해주세요.")
+            return
+        if not self._refresh_binary_status():
+            self._schedule_log("[오류] bin/ 폴더에 공식 scrcpy 릴리즈 파일을 먼저 배치하세요.")
+            return
+
+        options = self._collect_launch_options()
+        self.config_mgr.update_launch_options(options)
+
+        has_usb_device = any(
+            d.is_ready and d.connection_type == "유선" for d in self._devices
+        )
+        saved_ip = self._connect_ip_entry.get().strip() or self.config_mgr.last_connect_ip_port
+        tcpip_target = None if has_usb_device else (saved_ip or None)
+
+        ok, msg = self.device_mgr.launch_scrcpy(
+            options,
+            tcpip_mode=True,
+            tcpip_target=tcpip_target,
+        )
+        if not ok:
+            self._schedule_log(f"[실패] {msg}")
+
+    def _on_launch_clicked(self) -> None:
+        if self.device_mgr.is_scrcpy_running:
+            self.device_mgr.stop_scrcpy()
+            return
+
+        if not self._refresh_binary_status():
+            self._schedule_log("[오류] bin/ 폴더에 공식 scrcpy 릴리즈 파일을 먼저 배치하세요.")
+            return
+
+        options = self._collect_launch_options()
+        self.config_mgr.update_launch_options(options)
+
+        selected = self._get_selected_device()
+        serial = selected.serial if selected and selected.is_ready else None
+
+        ok, msg = self.device_mgr.launch_scrcpy(options, serial=serial)
+        if not ok:
+            self._schedule_log(f"[실패] {msg}")
+
+    # ------------------------------------------------------------ Callbacks
+
+    def _schedule_log(self, message: str) -> None:
+        if self._closing:
+            return
+        self.after(0, lambda: self._console.append_line(message))
+
+    def _schedule_scrcpy_state(self, running: bool) -> None:
+        if self._closing:
+            return
+        self.after(0, lambda: self._apply_scrcpy_state(running))
+
+    def _apply_scrcpy_state(self, running: bool) -> None:
+        if running:
+            self._launch_btn.configure(
+                text="■  실행 중지 (scrcpy 종료)",
+                fg_color=ACCENT_RED,
+                hover_color=ACCENT_RED_HOVER,
+            )
+            self._tcpip_btn.configure(state="disabled")
+        else:
+            self._launch_btn.configure(
+                text="▶  포켓몬 챔피언스 실행 (scrcpy)",
+                fg_color=ACCENT_GREEN,
+                hover_color=ACCENT_GREEN_HOVER,
+            )
+            self._tcpip_btn.configure(state="normal")
+            self._trigger_device_poll(manual=False)
+
+    def _schedule_save_geometry(self, x: int, y: int, width: int, height: int) -> None:
+        if self._closing:
+            return
+
+        def _save() -> None:
+            self.config_mgr.save_window_geometry(x, y, width, height)
+            self._update_geometry_label()
+            self._console.append_line(
+                f"[설정] scrcpy 창 위치/크기 저장됨: ({x}, {y}) {width}x{height}"
+            )
+
+        self.after(0, _save)
+
+    def _on_console_toggled(self, expanded: bool) -> None:
+        self.config_mgr.console_expanded = expanded
+        current_width = max(self.winfo_width(), BASE_WINDOW_WIDTH)
+        target_height = EXPANDED_WINDOW_HEIGHT if expanded else COMPACT_WINDOW_HEIGHT
+        self.geometry(f"{current_width}x{target_height}")
+
+    def _on_close(self) -> None:
+        self._closing = True
+        self.device_mgr.stop_scrcpy()
+        self.destroy()
