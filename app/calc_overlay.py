@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import base64
+import io
+import json
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 from app.paths import get_app_dir
 from app.win32_helper import (
@@ -32,71 +36,205 @@ MIN_CALC_WIDTH = 360
 CALC_GAP_PX = 0
 OPACITY_STEPS = (100, 90, 78)
 
-# Compact mode (간단 모드) relative (x, y) click targets
-ATTACKER_SLOT_REL = (0.28, 0.145)
-DEFENDER_SLOT_REL = (0.28, 0.450)
+# Fixed CSS-pixel coordinates inside https://damage-calc.com/ (Material 3 layout)
+# Compact mode (간단 모드)
+COMPACT_ATTACKER_SLOT_CSS = (0.35, 118.0)   # (x_ratio, y_css_px)
+COMPACT_DEFENDER_SLOT_CSS = (0.35, 368.0)   # (x_ratio, y_css_px)
 
-# Expanded mode (확장 모드) relative (x, y) tab & slot targets
-EXPANDED_ATTACKER_TAB_REL = (0.13, 0.095)
-EXPANDED_DEFENDER_TAB_REL = (0.38, 0.095)
-EXPANDED_DAMAGE_TAB_REL = (0.63, 0.095)
-EXPANDED_POKEMON_SLOT_REL = (0.45, 0.196)
+# Expanded mode (확장 모드)
+EXPANDED_TAB_Y_CSS = 80.0
+EXPANDED_ATTACKER_TAB_X_RATIO = 0.125
+EXPANDED_DEFENDER_TAB_X_RATIO = 0.375
+EXPANDED_DAMAGE_TAB_X_RATIO = 0.625
+EXPANDED_POKEMON_SLOT_CSS = (0.45, 172.0)   # (x_ratio, y_css_px)
+
+# Search modal (hits first result in both Grid view and List view)
+SEARCH_FIRST_RESULT_CSS = (62.0, 118.0)
+SEARCH_CLOSE_BTN_RIGHT_OFFSET_CSS = 34.0
+SEARCH_CLOSE_BTN_Y_CSS = 48.0
 
 
-def is_calc_expanded_mode(calc_hwnd: int) -> bool:
-    """Auto-detect whether damage-calc.com is in Expanded (4-tab) vs Compact mode."""
-    rect = get_window_rect(calc_hwnd, visible_frame=False)
-    if rect is None:
-        return False
-    left, top, width, height = rect
-    # In Compact mode, the crimson '공격측' header sits at y=0.078..0.118 on the left side.
-    # In Expanded mode, that band is the neutral gray/black 4-tab bar ('공격측 | 방어측 | 대미지 | 스피드').
-    x1 = left + int(width * 0.02)
-    y1 = top + int(height * 0.078)
-    x2 = left + int(width * 0.28)
-    y2 = top + int(height * 0.118)
-    if x2 <= x1 + 4 or y2 <= y1 + 4:
-        return False
+def _cdp_call(
+    browser: object,
+    method: str,
+    params: dict | None = None,
+    *,
+    timeout: float = 4.0,
+) -> tuple[str | None, str | None]:
+    """Invoke CoreWebView2.CallDevToolsProtocolMethodAsync on the WinForms UI thread."""
+    import System  # type: ignore[import-not-found]
+
+    done = threading.Event()
+    result: list[str | None] = [None, None]
+    params_json = json.dumps(params or {})
+
+    def _ui() -> None:
+        try:
+            task = browser.webview.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                method, params_json
+            )
+            awaiter = task.GetAwaiter()
+
+            def _on_done() -> None:
+                try:
+                    result[0] = awaiter.GetResult()
+                except Exception as exc:
+                    result[1] = str(exc)
+                finally:
+                    done.set()
+
+            awaiter.OnCompleted(System.Action(_on_done))
+        except Exception as exc:
+            result[1] = str(exc)
+            done.set()
+
     try:
-        strip = np.array(
-            ImageGrab.grab(bbox=(x1, y1, x2, y2), all_screens=True).convert("RGB")
+        browser.BeginInvoke(System.Action(_ui))
+    except Exception as exc:
+        return (None, str(exc))
+
+    if not done.wait(timeout=timeout):
+        return (None, "TIMEOUT")
+    return (result[0], result[1])
+
+
+def _cdp_click(browser: object, x_css: float, y_css: float) -> None:
+    """Dispatch a browser-trusted click inside WebView2 without moving the OS cursor."""
+    _cdp_call(
+        browser,
+        "Input.dispatchMouseEvent",
+        {"type": "mouseMoved", "x": float(x_css), "y": float(y_css), "button": "none", "clickCount": 0},
+    )
+    _cdp_call(
+        browser,
+        "Input.dispatchMouseEvent",
+        {"type": "mousePressed", "x": float(x_css), "y": float(y_css), "button": "left", "clickCount": 1},
+    )
+    _cdp_call(
+        browser,
+        "Input.dispatchMouseEvent",
+        {"type": "mouseReleased", "x": float(x_css), "y": float(y_css), "button": "left", "clickCount": 1},
+    )
+
+
+def _cdp_escape(browser: object) -> None:
+    """Dispatch Escape inside WebView2 without touching the OS keyboard."""
+    for ev_type in ("keyDown", "keyUp"):
+        _cdp_call(
+            browser,
+            "Input.dispatchKeyEvent",
+            {"type": ev_type, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27},
         )
-        red_pixels = (strip[:, :, 0] > 165) & (strip[:, :, 1] < 105) & (strip[:, :, 2] < 105)
-        is_compact = int(red_pixels.sum()) >= 6
-        return not is_compact
+
+
+def _cdp_has_open_input(win: object) -> bool:
+    try:
+        count = win.evaluate_js("document.querySelectorAll('input, textarea').length")
+        return bool(count and int(count) > 0)
     except Exception:
         return False
 
 
-def fill_calc_pokemon(
-    calc_hwnd: int,
+def _cdp_is_expanded_mode(browser: object, win: object) -> bool:
+    """Detect Expanded (4-tab) vs Compact mode via CDP screenshot (DPI-independent)."""
+    out, _ = _cdp_call(browser, "Page.captureScreenshot", {"format": "png"}, timeout=4.0)
+    if not out:
+        return True
+    try:
+        raw = base64.b64decode(json.loads(out)["data"])
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+        arr = np.array(img)
+        dpr = float(win.evaluate_js("window.devicePixelRatio || 1") or 1.0)
+        # In Compact mode, crimson '공격측' sits at y_css=62..98, x_css=8..95.
+        # In Expanded mode, that band is the neutral gray 4-tab bar.
+        y1 = max(0, int(62 * dpr))
+        y2 = min(arr.shape[0], int(102 * dpr))
+        x1 = max(0, int(8 * dpr))
+        x2 = min(arr.shape[1], int(100 * dpr))
+        strip = arr[y1:y2, x1:x2, :]
+        red_pixels = (strip[:, :, 0] > 165) & (strip[:, :, 1] < 105) & (strip[:, :, 2] < 105)
+        is_compact = int(red_pixels.sum()) >= 6
+        return not is_compact
+    except Exception:
+        return True
+
+
+def _cdp_select_pokemon_at(
+    browser: object, win: object, x_css: float, y_css: float, name: str, width_css: float
+) -> bool:
+    """Click a Pokémon slot, inject Korean text via CDP Input.insertText, and pick top result."""
+    clean = name.strip()
+    if not clean:
+        return False
+
+    # Open the search modal (retry once if Flutter tab animation was still settling)
+    _cdp_click(browser, x_css, y_css)
+    time.sleep(0.32)
+    if not _cdp_has_open_input(win):
+        _cdp_click(browser, x_css, y_css)
+        time.sleep(0.35)
+    if not _cdp_has_open_input(win):
+        return False
+
+    # Inject Korean text directly via CDP (zero OS clipboard usage!)
+    _cdp_call(browser, "Input.insertText", {"text": clean})
+    time.sleep(0.35)
+
+    # Click the first result card/row (works in both Grid view and List view)
+    _cdp_click(browser, *SEARCH_FIRST_RESULT_CSS)
+    time.sleep(0.32)
+
+    # If the modal is still open (e.g. no match found), cleanly dismiss it
+    if _cdp_has_open_input(win):
+        _cdp_click(browser, max(20.0, width_css - SEARCH_CLOSE_BTN_RIGHT_OFFSET_CSS), SEARCH_CLOSE_BTN_Y_CSS)
+        time.sleep(0.15)
+        _cdp_escape(browser)
+        time.sleep(0.15)
+    return True
+
+
+def _cdp_fill_pokemon(
+    browser: object,
+    win: object,
     *,
     attacker: str = "",
     defender: str = "",
     go_to_damage_tab: bool = True,
-) -> str:
-    """Enter attacker/defender into damage-calc.com in either Compact or Expanded mode."""
-    if not calc_hwnd:
-        return "none"
-    expanded = is_calc_expanded_mode(calc_hwnd)
+) -> None:
+    """Fill attacker & defender directly inside WebView2 with zero OS mouse/clipboard use."""
+    try:
+        dims = win.evaluate_js("[window.innerWidth, window.innerHeight]")
+        w_css = float(dims[0]) if dims and dims[0] else float(DEFAULT_CALC_WIDTH)
+    except Exception:
+        w_css = float(DEFAULT_CALC_WIDTH)
+
+    expanded = _cdp_is_expanded_mode(browser, win)
     if expanded:
         if attacker:
-            click_relative_in_window(calc_hwnd, *EXPANDED_ATTACKER_TAB_REL)
-            time.sleep(0.22)
-            click_and_paste_in_window(calc_hwnd, *EXPANDED_POKEMON_SLOT_REL, attacker)
+            _cdp_click(browser, w_css * EXPANDED_ATTACKER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
+            time.sleep(0.30)
+            _cdp_select_pokemon_at(
+                browser, win, w_css * EXPANDED_POKEMON_SLOT_CSS[0], EXPANDED_POKEMON_SLOT_CSS[1], attacker, w_css
+            )
         if defender:
-            click_relative_in_window(calc_hwnd, *EXPANDED_DEFENDER_TAB_REL)
-            time.sleep(0.22)
-            click_and_paste_in_window(calc_hwnd, *EXPANDED_POKEMON_SLOT_REL, defender)
+            _cdp_click(browser, w_css * EXPANDED_DEFENDER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
+            time.sleep(0.30)
+            _cdp_select_pokemon_at(
+                browser, win, w_css * EXPANDED_POKEMON_SLOT_CSS[0], EXPANDED_POKEMON_SLOT_CSS[1], defender, w_css
+            )
         if go_to_damage_tab and (attacker or defender):
-            click_relative_in_window(calc_hwnd, *EXPANDED_DAMAGE_TAB_REL)
-        return "expanded"
+            _cdp_click(browser, w_css * EXPANDED_DAMAGE_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
+        return
 
+    # Compact mode
     if defender:
-        click_and_paste_in_window(calc_hwnd, *DEFENDER_SLOT_REL, defender)
+        _cdp_select_pokemon_at(
+            browser, win, w_css * COMPACT_DEFENDER_SLOT_CSS[0], COMPACT_DEFENDER_SLOT_CSS[1], defender, w_css
+        )
     if attacker:
-        click_and_paste_in_window(calc_hwnd, *ATTACKER_SLOT_REL, attacker)
-    return "compact"
+        _cdp_select_pokemon_at(
+            browser, win, w_css * COMPACT_ATTACKER_SLOT_CSS[0], COMPACT_ATTACKER_SLOT_CSS[1], attacker, w_css
+        )
 
 
 def run_calc_overlay_process() -> None:
@@ -106,7 +244,7 @@ def run_calc_overlay_process() -> None:
     storage_dir = get_app_dir() / ".calc_webview2"
     storage_dir.mkdir(parents=True, exist_ok=True)
 
-    webview.create_window(
+    win = webview.create_window(
         CALC_WINDOW_TITLE,
         CALC_URL,
         width=DEFAULT_CALC_WIDTH,
@@ -118,7 +256,50 @@ def run_calc_overlay_process() -> None:
         resizable=True,
         background_color="#0F172A",
     )
+
+    def _stdin_command_loop(window: object) -> None:
+        """Listen for JSON IPC commands from the parent launcher and execute via WebView2 CDP."""
+        browser = None
+        for _ in range(40):
+            try:
+                browser = window.gui.BrowserView.instances.get(window.uid)
+                if browser is not None:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.25)
+
+        if browser is None or sys.stdin is None:
+            return
+
+        reader = (
+            io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace")
+            if hasattr(sys.stdin, "buffer")
+            else sys.stdin
+        )
+        for raw_line in reader:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if msg.get("cmd") == "fill":
+                try:
+                    _cdp_fill_pokemon(
+                        browser,
+                        window,
+                        attacker=str(msg.get("attacker", "")),
+                        defender=str(msg.get("defender", "")),
+                        go_to_damage_tab=bool(msg.get("go_to_damage", True)),
+                    )
+                except Exception:
+                    pass
+
     webview.start(
+        _stdin_command_loop,
+        win,
         gui="edgechromium",
         private_mode=False,
         storage_path=str(storage_dir),
@@ -191,8 +372,12 @@ class DamageCalcOverlay:
             creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             self._proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
                 creationflags=creationflags,
             )
         except OSError as exc:
@@ -215,28 +400,33 @@ class DamageCalcOverlay:
         self._log(f"[계산기] 패널 투명도: {pct}%")
         return pct
 
-    def apply_scanned_pokemon(
-        self, *, attacker: str = "", defender: str = ""
-    ) -> None:
-        """Automate entering OCR-recognized Korean Pokémon names into damage-calc.com."""
-        if not self._hwnd or not self._visible:
-            self._log("[OCR] 계산기 패널이 열려 있지 않아 자동 반영을 건너뜁니다.")
-            return
-
-        if attacker:
-            ok = click_and_paste_in_window(
-                self._hwnd, ATTACKER_SLOT_REL[0], ATTACKER_SLOT_REL[1], attacker
-            )
-            self._log(
-                f"[OCR→계산기] 공격측({attacker}) 반영 {'성공' if ok else '실패'}"
-            )
-        if defender:
-            ok = click_and_paste_in_window(
-                self._hwnd, DEFENDER_SLOT_REL[0], DEFENDER_SLOT_REL[1], defender
-            )
-            self._log(
-                f"[OCR→계산기] 방어측({defender}) 반영 {'성공' if ok else '실패'}"
-            )
+    def send_fill_command(
+        self,
+        *,
+        attacker: str = "",
+        defender: str = "",
+        go_to_damage_tab: bool = True,
+    ) -> bool:
+        """Send a zero-mouse, zero-clipboard CDP fill command to the WebView2 child process."""
+        if not self._visible or not self._is_process_alive() or self._proc is None:
+            return False
+        if self._proc.stdin is None:
+            return False
+        payload = json.dumps(
+            {
+                "cmd": "fill",
+                "attacker": attacker.strip(),
+                "defender": defender.strip(),
+                "go_to_damage": go_to_damage_tab,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            self._proc.stdin.write(payload + "\n")
+            self._proc.stdin.flush()
+            return True
+        except OSError:
+            return False
 
     def set_temporarily_hidden(self, hidden: bool) -> None:
         """Temporarily hide/restore the calculator when the game window is minimized."""

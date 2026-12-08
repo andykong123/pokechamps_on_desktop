@@ -13,7 +13,6 @@ from app.calc_overlay import (
     CALC_WINDOW_TITLE,
     DEFAULT_CALC_WIDTH,
     DamageCalcOverlay,
-    fill_calc_pokemon,
 )
 from app.icon_matcher import PokemonIconMatcher, detect_active_video_rect
 from app.win32_helper import (
@@ -341,17 +340,17 @@ class UnifiedGameWindow(ctk.CTkToplevel):
                         ),
                     )
 
-                # Auto-fill into embedded damage-calc.com panel (auto-detects Compact vs Expanded mode)
-                if self._calc_visible and self._calc_hwnd and (opp_final or plr_final):
-                    mode = fill_calc_pokemon(
-                        self._calc_hwnd,
+                # Auto-fill directly inside WebView2 via CDP (zero OS mouse movement, zero clipboard touch!)
+                if self._calc_visible and (opp_final or plr_final):
+                    sent = self._calc_overlay.send_fill_command(
                         attacker=plr_final,
                         defender=opp_final,
                         go_to_damage_tab=True,
                     )
                     if self._on_log:
-                        mode_ko = "확장 모드(대미지 탭 이동)" if mode == "expanded" else "간단 모드"
-                        self._on_log(f"[계산기 반영] {mode_ko}로 자동 입력 완료")
+                        self._on_log(
+                            f"[계산기 반영] WebView2 내부 직접 주입 {'완료' if sent else '실패'}"
+                        )
             finally:
                 self._scan_in_flight = False
                 if not self._closed:
@@ -409,20 +408,18 @@ class UnifiedGameWindow(ctk.CTkToplevel):
             ).pack(side="left", padx=2, pady=7)
 
     def _quick_fill(self, side: str, species_name: str) -> None:
-        if not self._calc_visible or not self._calc_hwnd:
+        if not self._calc_visible:
             return
 
-        def _worker() -> None:
-            fill_calc_pokemon(
-                self._calc_hwnd,
-                attacker=species_name if side == "attacker" else "",
-                defender=species_name if side == "defender" else "",
-                go_to_damage_tab=True,
+        sent = self._calc_overlay.send_fill_command(
+            attacker=species_name if side == "attacker" else "",
+            defender=species_name if side == "defender" else "",
+            go_to_damage_tab=True,
+        )
+        if self._on_log:
+            self._on_log(
+                f"[계산기] {side} → {species_name} 내부 주입 {'전송' if sent else '실패'}"
             )
-            if self._on_log:
-                self._on_log(f"[계산기] {side} → {species_name} 반영")
-
-        threading.Thread(target=_worker, daemon=True).start()
 
     # --------------------------------------------------------------- Lifecycle
 
