@@ -29,8 +29,8 @@ CALC_GAP_PX = 0
 OPACITY_STEPS = (100, 90, 78)
 
 # Relative (x, y) click targets inside damage-calc.com panel for Attacker / Defender search
-ATTACKER_SLOT_REL = (0.25, 0.21)
-DEFENDER_SLOT_REL = (0.25, 0.56)
+ATTACKER_SLOT_REL = (0.28, 0.145)
+DEFENDER_SLOT_REL = (0.28, 0.450)
 
 
 def run_calc_overlay_process() -> None:

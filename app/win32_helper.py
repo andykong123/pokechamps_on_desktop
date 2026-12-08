@@ -541,10 +541,11 @@ def set_clipboard_text(text: str) -> bool:
 def click_and_paste_in_window(
     hwnd: int, rel_x: float, rel_y: float, text: str
 ) -> bool:
-    """Click a relative (x, y) position in a window, paste text, and confirm with Enter."""
+    """Click a relative (x, y) position in a top-level or WS_CHILD window, paste text, and confirm."""
     if sys.platform != "win32" or not hwnd or not text.strip():
         return False
-    rect = get_window_rect(hwnd, visible_frame=True)
+    # visible_frame=False uses GetWindowRect which works on both top-level and WS_CHILD HWNDs
+    rect = get_window_rect(hwnd, visible_frame=False)
     if rect is None:
         return False
     left, top, width, height = rect
@@ -553,23 +554,25 @@ def click_and_paste_in_window(
 
     try:
         user32 = ctypes.windll.user32
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.05)
+        root = get_root_hwnd(hwnd)
+        if root:
+            user32.SetForegroundWindow(root)
+        time.sleep(0.06)
 
         user32.SetCursorPos(target_x, target_y)
-        time.sleep(0.03)
+        time.sleep(0.04)
         _send_inputs(
             [
                 INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTDOWN)),
                 INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTUP)),
             ]
         )
-        time.sleep(0.22)
+        time.sleep(0.30)
 
         if not set_clipboard_text(text.strip()):
             return False
 
-        # Select all & paste (Ctrl+V)
+        # Paste (Ctrl+V) into the opened search input
         _send_inputs(
             [
                 _make_key_input(VK_CONTROL, key_up=False),
@@ -578,16 +581,16 @@ def click_and_paste_in_window(
                 _make_key_input(VK_CONTROL, key_up=True),
             ]
         )
-        time.sleep(0.28)
+        time.sleep(0.32)
 
-        # Press Enter to confirm top search match in damage-calc.com
+        # Press Enter to select the top matching Pokémon
         _send_inputs(
             [
                 _make_key_input(VK_RETURN, key_up=False),
                 _make_key_input(VK_RETURN, key_up=True),
             ]
         )
-        time.sleep(0.12)
+        time.sleep(0.15)
         return True
     except OSError:
         return False

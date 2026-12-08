@@ -16,7 +16,7 @@ from app.calc_overlay import (
     DEFENDER_SLOT_REL,
     DamageCalcOverlay,
 )
-from app.icon_matcher import PokemonIconMatcher
+from app.icon_matcher import PokemonIconMatcher, detect_active_video_rect
 from app.ocr_scanner import (
     DEFAULT_OPPONENT_ROI,
     DEFAULT_PLAYER_ROI,
@@ -304,13 +304,16 @@ class UnifiedGameWindow(ctk.CTkToplevel):
 
         def _worker() -> None:
             try:
-                # 1) Fixed-ROI HP-bar icon matching (Method B: immune to nicknames!)
-                opp_icon_matches, plr_icon_matches = self._icon_matcher.scan_game_window(
-                    game_rect, top_k=3
+                # 0) Auto-strip black/dark-gray letterbox bars around the phone video
+                active_rect, active_img = detect_active_video_rect(game_rect)
+
+                # 1) Fixed-ROI HP-bar icon matching on active video (immune to nicknames!)
+                opp_icon_matches, plr_icon_matches = self._icon_matcher.scan_active_video(
+                    active_img, top_k=3
                 )
-                # 2) Fixed-ROI Korean OCR as species-name confirmation when NOT nicknamed
+                # 2) Fixed-ROI Korean OCR on active video as species confirmation when NOT nicknamed
                 opp_ocr, plr_ocr = scan_battle_pokemon_names(
-                    game_rect,
+                    active_rect,
                     opponent_roi=DEFAULT_OPPONENT_ROI,
                     player_roi=DEFAULT_PLAYER_ROI,
                 )

@@ -1,4 +1,4 @@
-"""100% local OpenCV color + edge hybrid template matcher (supports normal & Shiny Pokémon)."""
+"""100% local OpenCV chroma-keyed SQDIFF + edge hybrid template matcher."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ import numpy as np
 from PIL import Image, ImageGrab
 
 # Fixed relative [x1, y1, x2, y2] ratios for the HP-bar Pokémon portrait badges
-# inside the Pokémon Champions 16:9 battle viewport:
+# inside the active (letterbox-stripped) Pokémon Champions battle video frame:
 OPPONENT_ICON_ROI: tuple[float, float, float, float] = (0.798, 0.052, 0.868, 0.175)
 PLAYER_ICON_ROI: tuple[float, float, float, float] = (0.010, 0.830, 0.080, 0.952)
 
-_MATCH_SCALES = (0.72, 0.85, 1.0)
+_MATCH_SCALES = (0.85, 1.0, 1.18, 1.35)
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,31 @@ def get_icon_db_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "pokemon_icon_db.json.gz"
 
 
+def detect_active_video_rect(
+    pane_rect: tuple[int, int, int, int],
+) -> tuple[tuple[int, int, int, int], Image.Image]:
+    """Capture pane_rect, strip uniform solid-color letterbox bars, and return (active_rect, full_img)."""
+    left, top, width, height = pane_rect
+    full_img = ImageGrab.grab(
+        bbox=(left, top, left + width, top + height), all_screens=True
+    ).convert("RGB")
+    arr = np.array(full_img, dtype=np.float32)
+
+    row_std = arr.std(axis=(1, 2))
+    col_std = arr.std(axis=(0, 2))
+    rows = np.where(row_std > 6.0)[0]
+    cols = np.where(col_std > 6.0)[0]
+
+    if len(rows) < 60 or len(cols) < 100:
+        return (pane_rect, full_img)
+
+    vx1, vx2 = int(cols[0]), int(cols[-1]) + 1
+    vy1, vy2 = int(rows[0]), int(rows[-1]) + 1
+    active_rect = (left + vx1, top + vy1, vx2 - vx1, vy2 - vy1)
+    active_img = full_img.crop((vx1, vy1, vx2, vy2))
+    return (active_rect, active_img)
+
+
 def _compute_edge_map(bgr: np.ndarray) -> np.ndarray:
     """Compute color-invariant Sobel gradient magnitude map (handles Shiny recolors)."""
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -47,25 +72,31 @@ def _compute_edge_map(bgr: np.ndarray) -> np.ndarray:
     return mag.astype(np.uint8)
 
 
-def _prep_query(crop: Image.Image) -> tuple[np.ndarray, np.ndarray]:
-    """Normalize query crop to a fixed ~48px BGR + edge map."""
+def _prep_query(crop: Image.Image, *, side: str) -> tuple[np.ndarray, np.ndarray]:
+    """Chroma-key out HUD card background and normalize height to 48px."""
     rgb = np.array(crop.convert("RGB"), dtype=np.uint8)
+    r = rgb[:, :, 0].astype(np.int32)
+    g = rgb[:, :, 1].astype(np.int32)
+    b = rgb[:, :, 2].astype(np.int32)
+    if side == "opponent":
+        bg = (r > 150) & (g < 110) & (b > 70) & ((r - g) > 70)
+    else:
+        bg = (b > 165) & ((b - r) > 35) & ((b - g) > 35)
+    rgb[bg] = 0
+
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     h, w = bgr.shape[:2]
-    target = 48
-    scale = target / float(max(h, w, 1))
-    nh = max(24, int(round(h * scale)))
-    nw = max(24, int(round(w * scale)))
+    nh = 48
+    nw = max(32, int(round(w * nh / max(h, 1))))
     resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
     return (resized, _compute_edge_map(resized))
 
 
 class PokemonIconMatcher:
-    """Matches HP-bar Pokémon icons using color + edge hybrid OpenCV template matching."""
+    """Matches HP-bar Pokémon icons using chroma-keyed SQDIFF + Sobel edge hybrid matching."""
 
     def __init__(self, db_path: Path | None = None) -> None:
         self._db_path = db_path or get_icon_db_path()
-        # (id, name, bgr, edge, mask, bgr_flip, edge_flip, mask_flip)
         self._entries: list[
             tuple[
                 int,
@@ -99,7 +130,6 @@ class PokemonIconMatcher:
                 continue
 
             bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
-            # Zero out transparent background so Sobel captures exact silhouette contour
             bgr_masked = cv2.bitwise_and(bgr, bgr, mask=mask)
             edge = _compute_edge_map(bgr_masked)
 
@@ -126,7 +156,7 @@ class PokemonIconMatcher:
         if not self.ensure_loaded():
             return []
 
-        q_bgr, q_edge = _prep_query(crop)
+        q_bgr, q_edge = _prep_query(crop, side=side)
         qh, qw = q_bgr.shape[:2]
 
         scored: list[IconMatch] = []
@@ -145,21 +175,22 @@ class PokemonIconMatcher:
                     else:
                         sbgr, sedge, smask = tbgr, tedge, tmask
 
-                    res_c = cv2.matchTemplate(
-                        q_bgr, sbgr, cv2.TM_CCOEFF_NORMED, mask=smask
+                    res_sq = cv2.matchTemplate(
+                        q_bgr, sbgr, cv2.TM_SQDIFF_NORMED, mask=smask
                     )
-                    _, c_val, _, _ = cv2.minMaxLoc(res_c)
+                    min_sq, _, _, _ = cv2.minMaxLoc(res_sq)
 
                     res_e = cv2.matchTemplate(
                         q_edge, sedge, cv2.TM_CCOEFF_NORMED, mask=smask
                     )
                     _, e_val, _, _ = cv2.minMaxLoc(res_e)
 
-                    if not (np.isfinite(c_val) and np.isfinite(e_val)):
+                    if not (np.isfinite(min_sq) and np.isfinite(e_val)):
                         continue
 
-                    # Normal Pokémon benefit from color+edge; Shiny Pokémon stay strong via edge
-                    combined = max(0.75 * float(c_val) + 0.25 * float(e_val), 0.78 * float(e_val))
+                    color_sim = 1.0 - float(min_sq)
+                    # Color SQDIFF dominates normal Pokémon; Sobel edge rescues drastic Shiny recolors
+                    combined = max(0.88 * color_sim + 0.12 * float(e_val), 0.72 * float(e_val))
                     if combined > best_score:
                         best_score = combined
 
@@ -169,25 +200,27 @@ class PokemonIconMatcher:
         scored.sort(key=lambda m: m.score, reverse=True)
         return scored[:top_k]
 
-    def scan_game_window(
-        self, game_rect: tuple[int, int, int, int], *, top_k: int = 3
+    def scan_active_video(
+        self, active_img: Image.Image, *, top_k: int = 3
     ) -> tuple[list[IconMatch], list[IconMatch]]:
-        """Capture fixed opponent (top-right) & player (bottom-left) HP icons and match them."""
-        left, top, width, height = game_rect
-        opp_box = (
-            left + int(width * OPPONENT_ICON_ROI[0]),
-            top + int(height * OPPONENT_ICON_ROI[1]),
-            left + int(width * OPPONENT_ICON_ROI[2]),
-            top + int(height * OPPONENT_ICON_ROI[3]),
+        """Match opponent (top-right) & player (bottom-left) icons from a letterbox-stripped frame."""
+        vw, vh = active_img.size
+        opp_crop = active_img.crop(
+            (
+                int(vw * OPPONENT_ICON_ROI[0]),
+                int(vh * OPPONENT_ICON_ROI[1]),
+                int(vw * OPPONENT_ICON_ROI[2]),
+                int(vh * OPPONENT_ICON_ROI[3]),
+            )
         )
-        plr_box = (
-            left + int(width * PLAYER_ICON_ROI[0]),
-            top + int(height * PLAYER_ICON_ROI[1]),
-            left + int(width * PLAYER_ICON_ROI[2]),
-            top + int(height * PLAYER_ICON_ROI[3]),
+        plr_crop = active_img.crop(
+            (
+                int(vw * PLAYER_ICON_ROI[0]),
+                int(vh * PLAYER_ICON_ROI[1]),
+                int(vw * PLAYER_ICON_ROI[2]),
+                int(vh * PLAYER_ICON_ROI[3]),
+            )
         )
-        opp_crop = ImageGrab.grab(bbox=opp_box, all_screens=True)
-        plr_crop = ImageGrab.grab(bbox=plr_box, all_screens=True)
         return (
             self.match_image(opp_crop, side="opponent", top_k=top_k),
             self.match_image(plr_crop, side="player", top_k=top_k),
