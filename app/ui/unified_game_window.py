@@ -359,8 +359,9 @@ class UnifiedGameWindow(ctk.CTkToplevel):
             child.destroy()
 
         # Show quick one-click alternate chips from icon matcher (for instant override)
-        alts = [m.korean_name for m in opp_cands[:2] if m.korean_name != opp_name]
-        for alt in alts:
+        opp_alts = [m.korean_name for m in opp_cands[:3] if m.korean_name != opp_name][:2]
+        plr_alts = [m.korean_name for m in plr_cands[:3] if m.korean_name != plr_name][:2]
+        for alt in opp_alts:
             ctk.CTkButton(
                 self._cand_frame,
                 text=f"상대:{alt}",
@@ -369,9 +370,22 @@ class UnifiedGameWindow(ctk.CTkToplevel):
                 corner_radius=5,
                 fg_color="#1E293B",
                 hover_color="#334155",
-                text_color="#CBD5E1",
+                text_color="#FCA5A5",
                 font=ctk.CTkFont(family="Malgun Gothic", size=10),
                 command=lambda name=alt: self._quick_fill("defender", name),
+            ).pack(side="left", padx=2, pady=7)
+        for alt in plr_alts:
+            ctk.CTkButton(
+                self._cand_frame,
+                text=f"나:{alt}",
+                width=68,
+                height=22,
+                corner_radius=5,
+                fg_color="#1E293B",
+                hover_color="#334155",
+                text_color="#93C5FD",
+                font=ctk.CTkFont(family="Malgun Gothic", size=10),
+                command=lambda name=alt: self._quick_fill("attacker", name),
             ).pack(side="left", padx=2, pady=7)
 
     def _quick_fill(self, side: str, species_name: str) -> None:
