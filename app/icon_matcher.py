@@ -73,19 +73,36 @@ def _compute_edge_map(bgr: np.ndarray) -> np.ndarray:
 
 
 def _prep_query(crop: Image.Image, *, side: str) -> tuple[np.ndarray, np.ndarray]:
-    """Chroma-key out HUD card background and normalize height to 48px."""
+    """Chroma-key out HUD card background & slanted border, then normalize height to 48px."""
     rgb = np.array(crop.convert("RGB"), dtype=np.uint8)
+    h, w = rgb.shape[:2]
     r = rgb[:, :, 0].astype(np.int32)
     g = rgb[:, :, 1].astype(np.int32)
     b = rgb[:, :, 2].astype(np.int32)
     if side == "opponent":
         bg = (r > 150) & (g < 110) & (b > 70) & ((r - g) > 70)
+        pink = (r > 160) & (b > 110) & ((r - g) > 45)
+        for y in range(h):
+            xs = np.where(pink[y, : int(w * 0.45)])[0]
+            if len(xs) > 0:
+                bg[y, : int(xs[0])] = True
     else:
-        bg = (b > 165) & ((b - r) > 35) & ((b - g) > 35)
+        bg = (b > 155) & ((b - r) > 30) & ((b - g) > 30)
+        lime = (g > 155) & ((g - b) > 55)
+        for y in range(h):
+            xs = np.where(lime[y, : int(w * 0.55)])[0]
+            if len(xs) > 0:
+                bg[y, : int(xs[-1]) + 2] = True
+            elif y < int(h * 0.15):
+                bg[y, :] = True
+        for x in range(w):
+            ys = np.where(lime[int(h * 0.75) :, x])[0]
+            if len(ys) > 0:
+                bg[int(h * 0.75) + int(ys[0]) :, x] = True
+        bg |= (r > 215) & (g > 220) & (b > 200)
     rgb[bg] = 0
 
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-    h, w = bgr.shape[:2]
     nh = 48
     nw = max(32, int(round(w * nh / max(h, 1))))
     resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
@@ -181,21 +198,29 @@ class PokemonIconMatcher:
                     else:
                         sbgr, sedge, smask = tbgr, tedge, tmask
 
-                    res_sq = cv2.matchTemplate(
-                        q_bgr, sbgr, cv2.TM_SQDIFF_NORMED, mask=smask
-                    )
-                    min_sq, _, _, _ = cv2.minMaxLoc(res_sq)
-
-                    res_e = cv2.matchTemplate(
-                        q_edge, sedge, cv2.TM_CCOEFF_NORMED, mask=smask
-                    )
-                    _, e_val, _, _ = cv2.minMaxLoc(res_e)
-
-                    if not (np.isfinite(min_sq) and np.isfinite(e_val)):
+                    sbgr_m = cv2.bitwise_and(sbgr, sbgr, mask=smask)
+                    res_full = cv2.matchTemplate(q_bgr, sbgr_m, cv2.TM_SQDIFF_NORMED)
+                    min_full, _, min_loc, _ = cv2.minMaxLoc(res_full)
+                    if not np.isfinite(min_full):
                         continue
 
-                    color_sim = 1.0 - float(min_sq)
-                    combined = 0.88 * color_sim + 0.12 * float(e_val)
+                    lx, ly = min_loc
+                    patch_bgr = q_bgr[ly : ly + th, lx : lx + tw]
+                    patch_e = q_edge[ly : ly + th, lx : lx + tw]
+
+                    fg = smask > 128
+                    p_fg = patch_bgr[fg].astype(np.float32)
+                    t_fg = sbgr_m[fg].astype(np.float32)
+                    denom = float(np.sqrt((p_fg**2).sum() * (t_fg**2).sum())) + 1e-6
+                    fg_sim = max(
+                        0.0, 1.0 - float(((p_fg - t_fg) ** 2).sum()) / (2.0 * denom)
+                    )
+
+                    res_e = cv2.matchTemplate(patch_e, sedge, cv2.TM_CCOEFF_NORMED)
+                    e_val = float(res_e[0, 0]) if np.isfinite(res_e[0, 0]) else 0.0
+
+                    full_sim = 1.0 - float(min_full)
+                    combined = 0.45 * full_sim + 0.35 * fg_sim + 0.20 * e_val
                     if combined > best_score:
                         best_score = combined
 

@@ -127,10 +127,15 @@ def _cdp_escape(browser: object) -> None:
         )
 
 
-def _cdp_has_open_input(win: object) -> bool:
+def _cdp_has_focused_input(win: object) -> bool:
+    """Return True only when Flutter's search modal input is actively focused."""
     try:
-        count = win.evaluate_js("document.querySelectorAll('input, textarea').length")
-        return bool(count and int(count) > 0)
+        return bool(
+            win.evaluate_js(
+                "(() => { const a = document.activeElement; "
+                "return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')); })()"
+            )
+        )
     except Exception:
         return False
 
@@ -169,27 +174,25 @@ def _cdp_select_pokemon_at(
 
     # Open the search modal (retry once if Flutter tab animation was still settling)
     _cdp_click(browser, x_css, y_css)
-    time.sleep(0.32)
-    if not _cdp_has_open_input(win):
+    time.sleep(0.35)
+    if not _cdp_has_focused_input(win):
         _cdp_click(browser, x_css, y_css)
         time.sleep(0.35)
-    if not _cdp_has_open_input(win):
+    if not _cdp_has_focused_input(win):
         return False
 
     # Inject Korean text directly via CDP (zero OS clipboard usage!)
     _cdp_call(browser, "Input.insertText", {"text": clean})
-    time.sleep(0.35)
+    time.sleep(0.38)
 
     # Click the first result card/row (works in both Grid view and List view)
     _cdp_click(browser, *SEARCH_FIRST_RESULT_CSS)
-    time.sleep(0.32)
+    time.sleep(0.35)
 
-    # If the modal is still open (e.g. no match found), cleanly dismiss it
-    if _cdp_has_open_input(win):
-        _cdp_click(browser, max(20.0, width_css - SEARCH_CLOSE_BTN_RIGHT_OFFSET_CSS), SEARCH_CLOSE_BTN_Y_CSS)
-        time.sleep(0.15)
+    # If the modal input is STILL focused (e.g. 0 search results), cleanly dismiss via Escape
+    if _cdp_has_focused_input(win):
         _cdp_escape(browser)
-        time.sleep(0.15)
+        time.sleep(0.20)
     return True
 
 
