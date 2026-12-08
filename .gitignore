@@ -10,9 +10,10 @@ build/
 dist/
 *.spec
 
-# Local user config (contains local LAN IP/port & window layout)
+# Local user config & browser overlay profile
 config.json
 config.json.tmp
+.calc_profile/
 
 # Official scrcpy release binaries (user places locally in bin/)
 bin/*

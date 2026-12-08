@@ -83,6 +83,7 @@ class LaunchOptions:
     virtual_display_size: str = DEFAULT_VIRTUAL_DISPLAY_KEY
     target_app_package: str = ""
     keep_app_on_close: bool = True
+    korean_keyboard_uhid: bool = True
     turn_screen_off: bool = True
     stay_awake: bool = True
     enable_audio: bool = True
@@ -133,6 +134,10 @@ def build_scrcpy_args(
 
     args.append(f"--max-fps={preset.max_fps}")
     args.append(f"--video-bit-rate={preset.video_bit_rate}")
+
+    # Emulate physical HID keyboard so Android's Korean IME works (Hangul/English).
+    if options.korean_keyboard_uhid:
+        args.append("--keyboard=uhid")
 
     # Turns off the physical display panel without triggering Android lockscreen.
     if options.turn_screen_off:

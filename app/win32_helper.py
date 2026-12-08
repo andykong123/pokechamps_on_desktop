@@ -19,6 +19,11 @@ DWMWA_EXTENDED_FRAME_BOUNDS = 9
 SWP_NOSIZE = 0x0001
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+WM_CLOSE = 0x0010
+SM_CXVIRTUALSCREEN = 78
+SM_XVIRTUALSCREEN = 76
 
 ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
 
@@ -127,6 +132,143 @@ def move_window_physical(hwnd: int, x: int, y: int) -> None:
             0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         )
+    except OSError:
+        pass
+
+
+def set_window_bounds_visible(
+    hwnd: int,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    *,
+    topmost: bool | None = None,
+) -> None:
+    """Position & resize a window so its visible DWM frame matches (x, y, width, height)."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        user32 = ctypes.windll.user32
+        if not user32.IsWindow(hwnd):
+            return
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+
+        # Compensate for Windows 10/11 invisible DWM resize borders
+        raw_rect = get_window_rect(hwnd, visible_frame=False)
+        vis_rect = get_window_rect(hwnd, visible_frame=True)
+        if raw_rect and vis_rect:
+            pad_left = vis_rect[0] - raw_rect[0]
+            pad_top = vis_rect[1] - raw_rect[1]
+            pad_w = raw_rect[2] - vis_rect[2]
+            pad_h = raw_rect[3] - vis_rect[3]
+            adj_x = x - pad_left
+            adj_y = y - pad_top
+            adj_w = width + pad_w
+            adj_h = height + pad_h
+        else:
+            adj_x, adj_y, adj_w, adj_h = x, y, width, height
+
+        flags = SWP_NOACTIVATE
+        if topmost is None:
+            flags |= SWP_NOZORDER
+            insert_after = 0
+        else:
+            insert_after = HWND_TOPMOST if topmost else HWND_NOTOPMOST
+
+        user32.SetWindowPos(
+            hwnd,
+            insert_after,
+            int(adj_x),
+            int(adj_y),
+            int(adj_w),
+            int(adj_h),
+            flags,
+        )
+    except OSError:
+        pass
+
+
+def get_virtual_screen_bounds() -> tuple[int, int]:
+    """Return (min_x, max_x) of the Windows virtual desktop in physical pixels."""
+    if sys.platform != "win32":
+        return (0, 1920)
+    try:
+        user32 = ctypes.windll.user32
+        min_x = int(user32.GetSystemMetrics(SM_XVIRTUALSCREEN))
+        width = int(user32.GetSystemMetrics(SM_CXVIRTUALSCREEN))
+        return (min_x, min_x + max(width, 800))
+    except OSError:
+        return (0, 1920)
+
+
+def list_visible_window_hwnds() -> set[int]:
+    """Return the set of all currently visible top-level window HWNDs."""
+    if sys.platform != "win32":
+        return set()
+    hwnds: set[int] = set()
+    enum_proc_type = ctypes.WINFUNCTYPE(
+        ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM
+    )
+    user32 = ctypes.windll.user32
+
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        if user32.IsWindowVisible(hwnd):
+            hwnds.add(int(hwnd))
+        return True
+
+    try:
+        user32.EnumWindows(enum_proc_type(_cb), 0)
+    except OSError:
+        return set()
+    return hwnds
+
+
+def find_visible_window_by_title_keywords(
+    keywords: tuple[str, ...], *, exclude_hwnds: set[int] | None = None
+) -> int:
+    """Find a visible top-level window whose title contains any of keywords (case-insensitive)."""
+    if sys.platform != "win32" or not keywords:
+        return 0
+    excluded = exclude_hwnds or set()
+    lowered_keys = tuple(k.lower() for k in keywords)
+    found: list[int] = []
+
+    enum_proc_type = ctypes.WINFUNCTYPE(
+        ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM
+    )
+    user32 = ctypes.windll.user32
+
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        if hwnd in excluded or not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title_lower = buf.value.lower()
+        if any(k in title_lower for k in lowered_keys):
+            found.append(int(hwnd))
+            return False
+        return True
+
+    try:
+        user32.EnumWindows(enum_proc_type(_cb), 0)
+    except OSError:
+        return 0
+    return found[0] if found else 0
+
+
+def close_window(hwnd: int) -> None:
+    """Politely ask a window to close via WM_CLOSE."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        user32 = ctypes.windll.user32
+        if user32.IsWindow(hwnd):
+            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
     except OSError:
         pass
 

@@ -418,6 +418,7 @@ class LauncherApp(ctk.CTk):
         self._audio_var = ctk.BooleanVar(value=True)
         self._always_on_top_var = ctk.BooleanVar(value=False)
         self._keep_app_var = ctk.BooleanVar(value=True)
+        self._korean_uhid_var = ctk.BooleanVar(value=True)
 
         cb_font = ctk.CTkFont(family="Malgun Gothic", size=12)
 
@@ -466,12 +467,21 @@ class LauncherApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
         )
-        self._keep_app_cb.grid(row=2, column=0, columnspan=2, sticky="w", pady=3)
+        self._keep_app_cb.grid(row=2, column=0, sticky="w", pady=3)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="한글 키보드 지원 (--keyboard=uhid)",
+            variable=self._korean_uhid_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=2, column=1, sticky="w", pady=3)
 
         # Shortcut tip row
         ctk.CTkLabel(
             card,
-            text="팁: 물리 전원 버튼으로 잠그면 화면이 꺼집니다. 실행 중 Alt+O (화면 끄기) / Alt+Shift+O (다시 켜기)",
+            text="팁: 한글 안 쳐지면 실행 중 Alt+K → 물리 키보드에 한국어 추가 (한/영 또는 Shift+Space 전환)",
             font=ctk.CTkFont(family="Malgun Gothic", size=11),
             text_color="#93C5FD",
             anchor="w",
@@ -566,6 +576,7 @@ class LauncherApp(ctk.CTk):
         if opts.target_app_package:
             self._app_pkg_entry.insert(0, opts.target_app_package)
         self._keep_app_var.set(opts.keep_app_on_close)
+        self._korean_uhid_var.set(opts.korean_keyboard_uhid)
 
         preset_label = self._preset_key_to_label.get(
             opts.preset, PRESETS[DEFAULT_PRESET_KEY].label
@@ -598,6 +609,7 @@ class LauncherApp(ctk.CTk):
             virtual_display_size=vd_key,
             target_app_package=self._app_pkg_entry.get().strip(),
             keep_app_on_close=self._keep_app_var.get(),
+            korean_keyboard_uhid=self._korean_uhid_var.get(),
             turn_screen_off=self._screen_off_var.get(),
             stay_awake=self._stay_awake_var.get(),
             enable_audio=self._audio_var.get(),
