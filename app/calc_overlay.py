@@ -1,8 +1,7 @@
-"""Docked side-overlay controller for https://damage-calc.com/ via Edge/Chrome app mode."""
+"""Embedded WebView2 floating overlay for https://damage-calc.com/."""
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
 import time
@@ -12,87 +11,103 @@ from typing import Callable
 from app.paths import get_app_dir
 from app.win32_helper import (
     close_window,
-    find_visible_window_by_title_keywords,
+    find_window_by_title,
     get_virtual_screen_bounds,
     get_window_rect,
-    list_visible_window_hwnds,
     set_window_bounds_visible,
+    set_window_opacity,
+    set_window_visible,
 )
 
 CALC_URL = "https://damage-calc.com/"
+CALC_WINDOW_TITLE = "Pokemon Champions Damage Calc"
 DEFAULT_CALC_WIDTH = 520
 MIN_CALC_WIDTH = 360
 CALC_GAP_PX = 4
-_CALC_TITLE_KEYWORDS = ("damage-calc", "damage calc", "damage calculator", "calc", "edge", "chrome")
+OPACITY_STEPS = (100, 88, 75)
 
 
-def find_app_mode_browser() -> Path | None:
-    """Locate Microsoft Edge or Google Chrome on Windows for frameless --app mode."""
-    candidates = [
-        Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
-        Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
-        Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
-        Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
-    ]
-    for path in candidates:
-        if path.exists():
-            return path
-    for name in ("msedge", "chrome"):
-        found = shutil.which(name)
-        if found:
-            return Path(found)
-    return None
+def run_calc_overlay_process() -> None:
+    """Entry point for the child WebView2 process (`--calc-overlay`)."""
+    import webview
+
+    storage_dir = get_app_dir() / ".calc_webview2"
+    storage_dir.mkdir(parents=True, exist_ok=True)
+
+    webview.create_window(
+        CALC_WINDOW_TITLE,
+        CALC_URL,
+        width=DEFAULT_CALC_WIDTH,
+        height=760,
+        min_size=(MIN_CALC_WIDTH, 400),
+        on_top=True,
+        resizable=True,
+        background_color="#0F172A",
+    )
+    webview.start(
+        gui="edgechromium",
+        private_mode=False,
+        storage_path=str(storage_dir),
+    )
+
+
+def _build_overlay_launch_cmd() -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--calc-overlay"]
+    main_script = Path(__file__).resolve().parent.parent / "main.py"
+    return [sys.executable, str(main_script), "--calc-overlay"]
 
 
 class DamageCalcOverlay:
-    """Manages an Edge/Chrome --app window docked next to the scrcpy game window."""
+    """Manages an embedded WebView2 child window overlaid on/beside the game window."""
 
     def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
         self._on_log = on_log
         self._proc: subprocess.Popen[bytes] | None = None
         self._hwnd: int = 0
-        self._active = False
+        self._visible: bool = False
         self._launched_at: float = 0.0
         self._last_target_rect: tuple[int, int, int, int] | None = None
         self._preferred_width: int = DEFAULT_CALC_WIDTH
-        self._excluded_hwnds: set[int] = set()
+        self._opacity_index: int = 1  # Default 88% sleek translucent overlay
 
     @property
-    def is_active(self) -> bool:
-        return self._active
+    def is_visible(self) -> bool:
+        return self._visible
+
+    @property
+    def opacity_percent(self) -> int:
+        return OPACITY_STEPS[self._opacity_index]
 
     def _log(self, msg: str) -> None:
         if self._on_log:
             self._on_log(msg)
 
-    def open(self, *, exclude_hwnds: set[int] | None = None) -> bool:
-        """Launch https://damage-calc.com/ in a dedicated app-mode browser window."""
-        if self._active:
-            return True
+    def _is_process_alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
 
-        browser = find_app_mode_browser()
-        if browser is None:
-            self._log("[오류] Microsoft Edge 또는 Chrome을 찾을 수 없습니다.")
+    def toggle(self) -> bool:
+        """Toggle overlay visibility. Spawns WebView2 on first open; hides/shows instantly after."""
+        if self._visible:
+            self._visible = False
+            if self._hwnd:
+                set_window_visible(self._hwnd, False)
+            self._log("[계산기] 오버레이 숨김 (상태 유지됨)")
             return False
 
-        profile_dir = get_app_dir() / ".calc_profile"
-        profile_dir.mkdir(parents=True, exist_ok=True)
+        if self._is_process_alive() and self._hwnd:
+            self._visible = True
+            self._last_target_rect = None
+            set_window_visible(self._hwnd, True)
+            set_window_opacity(self._hwnd, self.opacity_percent)
+            self._log("[계산기] 오버레이 다시 표시")
+            return True
 
-        cmd = [
-            str(browser),
-            f"--app={CALC_URL}",
-            f"--user-data-dir={profile_dir}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            f"--window-size={self._preferred_width},760",
-        ]
-        self._log(f"[계산기] 데미지 계산기 오버레이 실행 ({browser.name})")
+        return self._spawn()
 
-        # Snapshot every currently visible window so we only ever attach to the newly spawned one
-        self._excluded_hwnds = list_visible_window_hwnds()
-        if exclude_hwnds:
-            self._excluded_hwnds.update(exclude_hwnds)
-
+    def _spawn(self) -> bool:
+        cmd = _build_overlay_launch_cmd()
+        self._log("[계산기] 내장 WebView2 오버레이 실행 (https://damage-calc.com/)")
         try:
             creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             self._proc = subprocess.Popen(
@@ -102,18 +117,27 @@ class DamageCalcOverlay:
                 creationflags=creationflags,
             )
         except OSError as exc:
-            self._log(f"[오류] 계산기 창 실행 실패: {exc}")
+            self._log(f"[오류] WebView2 오버레이 실행 실패: {exc}")
             return False
 
         self._hwnd = 0
-        self._active = True
+        self._visible = True
         self._launched_at = time.monotonic()
         self._last_target_rect = None
         return True
 
+    def cycle_opacity(self) -> int:
+        """Cycle translucent opacity (100% -> 88% -> 75%)."""
+        self._opacity_index = (self._opacity_index + 1) % len(OPACITY_STEPS)
+        pct = self.opacity_percent
+        if self._hwnd and self._visible:
+            set_window_opacity(self._hwnd, pct)
+        self._log(f"[계산기] 오버레이 투명도: {pct}%")
+        return pct
+
     def close(self) -> None:
-        """Close the docked calculator window cleanly."""
-        self._active = False
+        """Terminate the WebView2 overlay child process cleanly."""
+        self._visible = False
         self._last_target_rect = None
         if self._hwnd:
             close_window(self._hwnd)
@@ -125,41 +149,34 @@ class DamageCalcOverlay:
                 pass
         self._proc = None
 
-    def sync_to_target(
-        self,
-        target_rect: tuple[int, int, int, int],
-        *,
-        exclude_hwnds: set[int] | None = None,
-        topmost: bool | None = None,
-    ) -> bool:
-        """Keep the calculator docked flush beside target_rect. Returns False if user closed it."""
-        if not self._active:
+    def sync_to_target(self, target_rect: tuple[int, int, int, int]) -> bool:
+        """Dock the WebView2 overlay beside (windowed) or inside-right (maximized) target_rect."""
+        if not self._visible:
             return False
 
-        if exclude_hwnds:
-            self._excluded_hwnds.update(exclude_hwnds)
+        if not self._is_process_alive():
+            self._hwnd = 0
+            self._visible = False
+            self._last_target_rect = None
+            return False
 
         if not self._hwnd:
-            found = find_visible_window_by_title_keywords(
-                _CALC_TITLE_KEYWORDS,
-                exclude_hwnds=self._excluded_hwnds,
-            )
+            found = find_window_by_title(CALC_WINDOW_TITLE)
             if found:
                 self._hwnd = found
+                set_window_opacity(self._hwnd, self.opacity_percent)
             else:
-                # Give browser up to 12 seconds to finish creating its window
-                if time.monotonic() - self._launched_at > 12.0:
-                    self._active = False
+                if time.monotonic() - self._launched_at > 15.0:
+                    self._visible = False
                     return False
                 return True
 
         current_calc_rect = get_window_rect(self._hwnd, visible_frame=True)
         if current_calc_rect is None:
-            # Window was closed by the user
+            # User clicked X on the WebView2 window
             self._hwnd = 0
-            self._active = False
+            self._visible = False
             self._last_target_rect = None
-            self._log("[계산기] 데미지 계산기 창이 닫혔습니다.")
             return False
 
         # Preserve manual width adjustments made by the user
@@ -170,23 +187,33 @@ class DamageCalcOverlay:
 
         left, top, width, height = target_rect
         min_x, max_x = get_virtual_screen_bounds()
-        calc_w = max(MIN_CALC_WIDTH, self._preferred_width)
-        calc_h = max(360, height)
+        calc_w = max(MIN_CALC_WIDTH, min(self._preferred_width, max(MIN_CALC_WIDTH, width - 80)))
 
         right_x = left + width + CALC_GAP_PX
         if right_x + calc_w <= max_x:
+            # Windowed mode with room on the right: dock flush outside right edge
             calc_x = right_x
+            calc_y = top
+            calc_h = max(400, height)
+        elif left - calc_w - CALC_GAP_PX >= min_x:
+            # Room on the left: dock flush outside left edge
+            calc_x = left - calc_w - CALC_GAP_PX
+            calc_y = top
+            calc_h = max(400, height)
         else:
-            left_x = left - calc_w - CALC_GAP_PX
-            calc_x = left_x if left_x >= min_x else max(min_x, max_x - calc_w)
+            # Maximized / full-width game window: float cleanly over the right side
+            calc_x = left + width - calc_w - 14
+            calc_y = max(top + 42, 42)
+            calc_h = max(400, height - 64)
 
         set_window_bounds_visible(
             self._hwnd,
             calc_x,
-            top,
+            calc_y,
             calc_w,
             calc_h,
-            topmost=topmost,
+            topmost=True,
         )
+        set_window_opacity(self._hwnd, self.opacity_percent)
         self._last_target_rect = target_rect
         return True

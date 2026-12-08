@@ -14,7 +14,13 @@ VK_O = 0x4F
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
 MAPVK_VK_TO_VSC = 0
+SW_HIDE = 0
+SW_SHOWNA = 8
 SW_RESTORE = 9
+GA_ROOT = 2
+GWL_EXSTYLE = -20
+WS_EX_LAYERED = 0x00080000
+LWA_ALPHA = 0x00000002
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 SWP_NOSIZE = 0x0001
 SWP_NOZORDER = 0x0004
@@ -71,6 +77,17 @@ class INPUT(ctypes.Structure):
         ("type", ctypes.wintypes.DWORD),
         ("_u", _INPUT_UNION),
     ]
+
+
+def get_root_hwnd(hwnd: int) -> int:
+    """Return the true top-level Win32 window HWND for a Tk/Toplevel widget handle."""
+    if sys.platform != "win32" or not hwnd:
+        return 0
+    try:
+        root = int(ctypes.windll.user32.GetAncestor(int(hwnd), GA_ROOT))
+        return root or int(hwnd)
+    except OSError:
+        return int(hwnd)
 
 
 def find_window_by_title(window_title: str) -> int:
@@ -259,6 +276,36 @@ def find_visible_window_by_title_keywords(
     except OSError:
         return 0
     return found[0] if found else 0
+
+
+def set_window_visible(hwnd: int, visible: bool) -> None:
+    """Show (without stealing focus) or hide a top-level window."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        user32 = ctypes.windll.user32
+        if user32.IsWindow(hwnd):
+            user32.ShowWindow(hwnd, SW_SHOWNA if visible else SW_HIDE)
+    except OSError:
+        pass
+
+
+def set_window_opacity(hwnd: int, percent: int) -> None:
+    """Apply translucent opacity (30-100%) to a top-level Win32 window."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    clamped = max(30, min(100, int(percent)))
+    alpha = int(round(255 * clamped / 100.0))
+    try:
+        user32 = ctypes.windll.user32
+        if not user32.IsWindow(hwnd):
+            return
+        ex_style = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
+        if not (ex_style & WS_EX_LAYERED):
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_LAYERED)
+        user32.SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA)
+    except OSError:
+        pass
 
 
 def close_window(hwnd: int) -> None:

@@ -10,10 +10,11 @@ build/
 dist/
 *.spec
 
-# Local user config & browser overlay profile
+# Local user config & WebView2 overlay profile
 config.json
 config.json.tmp
 .calc_profile/
+.calc_webview2/
 
 # Official scrcpy release binaries (user places locally in bin/)
 bin/*

@@ -11,18 +11,19 @@ from app.calc_overlay import DamageCalcOverlay
 from app.win32_helper import (
     find_window_by_title,
     get_foreground_hwnd,
+    get_root_hwnd,
     get_window_rect,
     move_window_physical,
     send_scrcpy_screen_toggle,
 )
 
-TOOLBAR_WIDTH = 330
+TOOLBAR_WIDTH = 408
 TOOLBAR_HEIGHT = 32
 SYNC_INTERVAL_MS = 80
 
 
 class ScrcpyToolbar(ctk.CTkToplevel):
-    """Compact Screen Off / Screen On / Damage Calc pill docked to the scrcpy window."""
+    """Compact Screen Off / Screen On / WebView2 Calc / Opacity pill docked to scrcpy."""
 
     def __init__(
         self,
@@ -61,7 +62,7 @@ class ScrcpyToolbar(ctk.CTkToplevel):
         self._off_btn = ctk.CTkButton(
             container,
             text="폰 화면 끄기",
-            width=96,
+            width=94,
             height=24,
             corner_radius=6,
             fg_color="#1E293B",
@@ -75,7 +76,7 @@ class ScrcpyToolbar(ctk.CTkToplevel):
         self._on_btn = ctk.CTkButton(
             container,
             text="폰 화면 켜기",
-            width=96,
+            width=94,
             height=24,
             corner_radius=6,
             fg_color="#1D4ED8",
@@ -89,7 +90,7 @@ class ScrcpyToolbar(ctk.CTkToplevel):
         self._calc_btn = ctk.CTkButton(
             container,
             text="데미지 계산기",
-            width=114,
+            width=104,
             height=24,
             corner_radius=6,
             fg_color="#0F766E",
@@ -98,14 +99,28 @@ class ScrcpyToolbar(ctk.CTkToplevel):
             font=btn_font,
             command=self._toggle_calculator,
         )
-        self._calc_btn.pack(side="right", padx=(0, 4), pady=3)
+        self._calc_btn.pack(side="left", padx=(0, 3), pady=3)
+
+        self._opacity_btn = ctk.CTkButton(
+            container,
+            text=f"투명 {self._calc_overlay.opacity_percent}%",
+            width=74,
+            height=24,
+            corner_radius=6,
+            fg_color="#1E293B",
+            hover_color="#334155",
+            text_color="#CBD5E1",
+            font=btn_font,
+            command=self._cycle_calc_opacity,
+        )
+        self._opacity_btn.pack(side="right", padx=(0, 4), pady=3)
 
         self.after(200, self._sync_loop)
 
     def _update_calc_button_style(self) -> None:
-        if self._calc_overlay.is_active:
+        if self._calc_overlay.is_visible:
             self._calc_btn.configure(
-                text="계산기 닫기",
+                text="계산기 숨김",
                 fg_color="#7C3AED",
                 hover_color="#6D28D9",
             )
@@ -117,14 +132,12 @@ class ScrcpyToolbar(ctk.CTkToplevel):
             )
 
     def _toggle_calculator(self) -> None:
-        if self._calc_overlay.is_active:
-            self._calc_overlay.close()
-        else:
-            exclude = {self.winfo_id()}
-            if self._target_hwnd:
-                exclude.add(self._target_hwnd)
-            self._calc_overlay.open(exclude_hwnds=exclude)
+        self._calc_overlay.toggle()
         self._update_calc_button_style()
+
+    def _cycle_calc_opacity(self) -> None:
+        pct = self._calc_overlay.cycle_opacity()
+        self._opacity_btn.configure(text=f"투명 {pct}%")
 
     def _sync_loop(self) -> None:
         if self._closed:
@@ -144,7 +157,7 @@ class ScrcpyToolbar(ctk.CTkToplevel):
                 self.update_idletasks()
                 self._visible = True
 
-            self_hwnd = self.winfo_id()
+            self_hwnd = get_root_hwnd(self.winfo_id())
             tb_rect = get_window_rect(self_hwnd, visible_frame=False)
             tb_w = tb_rect[2] if tb_rect else self.winfo_width()
             tb_h = tb_rect[3] if tb_rect else self.winfo_height()
@@ -154,7 +167,8 @@ class ScrcpyToolbar(ctk.CTkToplevel):
                 x = left + max(0, width - tb_w)
                 y = top - tb_h - 4
             else:
-                controls_margin = max(140, int(tb_h * 4.5))
+                # Maximized or near top of screen: dock right next to - □ × in title bar
+                controls_margin = max(145, int(tb_h * 4.5))
                 x = left + max(8, width - tb_w - controls_margin)
                 y = max(0, top + 2)
 
@@ -166,12 +180,8 @@ class ScrcpyToolbar(ctk.CTkToplevel):
             should_topmost = self._always_on_top or fg in (hwnd, self_hwnd)
             self.attributes("-topmost", should_topmost)
 
-            if self._calc_overlay.is_active:
-                still_open = self._calc_overlay.sync_to_target(
-                    rect,
-                    exclude_hwnds={hwnd, self_hwnd},
-                    topmost=True if self._always_on_top else None,
-                )
+            if self._calc_overlay.is_visible:
+                still_open = self._calc_overlay.sync_to_target(rect)
                 if not still_open:
                     self._update_calc_button_style()
 

@@ -12,6 +12,9 @@ pyinstaller `
     --windowed `
     --name "PokeChampsLauncher" `
     --collect-all customtkinter `
+    --collect-all webview `
+    --collect-all clr_loader `
+    --collect-all pythonnet `
     main.py
 
 Write-Host "[2/2] Build complete!" -ForegroundColor Green
