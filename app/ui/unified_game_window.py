@@ -46,6 +46,7 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         master: ctk.CTkBaseClass,
         *,
         scrcpy_title: str,
+        config_mgr: object | None = None,
         always_on_top: bool = False,
         auto_open_calc: bool = True,
         on_log: Callable[[str], None] | None = None,
@@ -53,6 +54,7 @@ class UnifiedGameWindow(ctk.CTkToplevel):
     ) -> None:
         super().__init__(master)
         self._scrcpy_title = scrcpy_title
+        self._config_mgr = config_mgr
         self._always_on_top = always_on_top
         self._auto_open_calc = auto_open_calc
         self._on_log = on_log
@@ -75,8 +77,23 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         self.title("Pokémon Champions PC")
         self.configure(fg_color="#0B1120")
         self.minsize(900, 560)
-        initial_w = 1120 + (DEFAULT_CALC_WIDTH if auto_open_calc else 0)
-        self.geometry(f"{initial_w}x720")
+        opts = config_mgr.get_launch_options() if config_mgr else None
+        if (
+            opts
+            and opts.window_width
+            and opts.window_height
+            and opts.window_width >= 900
+            and opts.window_height >= 560
+        ):
+            pos = (
+                f"+{opts.window_x}+{opts.window_y}"
+                if opts.window_x is not None and opts.window_y is not None
+                else ""
+            )
+            self.geometry(f"{opts.window_width}x{opts.window_height}{pos}")
+        else:
+            initial_w = 1120 + (DEFAULT_CALC_WIDTH if auto_open_calc else 0)
+            self.geometry(f"{initial_w}x720")
         if always_on_top:
             self.attributes("-topmost", True)
         self.protocol("WM_DELETE_WINDOW", self._on_user_close)
@@ -221,12 +238,14 @@ class UnifiedGameWindow(ctk.CTkToplevel):
 
         if self._scrcpy_hwnd and is_child_of(self._scrcpy_hwnd, game_parent):
             cur_game = get_client_size(game_parent)
-            if cur_game and cur_game != self._last_game_size:
+            child_game = get_client_size(self._scrcpy_hwnd)
+            if cur_game and (cur_game != self._last_game_size or child_game != cur_game):
                 resize_child_to_parent(self._scrcpy_hwnd, game_parent)
                 self._last_game_size = cur_game
         if self._calc_visible and self._calc_hwnd and is_child_of(self._calc_hwnd, calc_parent):
             cur_calc = get_client_size(calc_parent)
-            if cur_calc and cur_calc != self._last_calc_size:
+            child_calc = get_client_size(self._calc_hwnd)
+            if cur_calc and (cur_calc != self._last_calc_size or child_calc != cur_calc):
                 resize_child_to_parent(self._calc_hwnd, calc_parent)
                 self._last_calc_size = cur_calc
 
@@ -438,6 +457,17 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         if self._closed:
             return
         self._closed = True
+        if self._config_mgr is not None:
+            try:
+                scaling = self._get_window_scaling()
+                w = int(round(self.winfo_width() / max(scaling, 0.5)))
+                h = int(round(self.winfo_height() / max(scaling, 0.5)))
+                x = int(self.winfo_x())
+                y = int(self.winfo_y())
+                if w >= 900 and h >= 560:
+                    self._config_mgr.save_window_geometry(x, y, w, h)
+            except Exception:
+                pass
         if self._scrcpy_hwnd:
             try:
                 attach_window_input(self._game_host.winfo_id(), self._scrcpy_hwnd, False)

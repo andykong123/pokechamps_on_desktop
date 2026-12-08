@@ -262,6 +262,18 @@ class DeviceManager:
         rc, output = self.run_adb(["disconnect", target.strip()], log_command=True, timeout=10)
         return (rc == 0, output)
 
+    def is_device_locked(self, serial: str | None = None) -> bool:
+        """Check via ADB whether the Android keyguard/lockscreen is currently active."""
+        args = (["-s", serial] if serial else []) + ["shell", "dumpsys", "window"]
+        rc, output = self.run_adb(args, log_command=False, timeout=5)
+        if rc != 0:
+            return False
+        return (
+            "mDreamingLockscreen=true" in output
+            or "isStatusBarKeyguard=true" in output
+            or "mShowingLockscreen=true" in output
+        )
+
     def list_installed_apps(
         self, serial: str | None = None
     ) -> tuple[bool, list[InstalledApp], str]:

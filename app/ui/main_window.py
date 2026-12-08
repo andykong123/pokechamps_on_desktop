@@ -891,6 +891,15 @@ class LauncherApp(ctk.CTk):
         selected = self._get_selected_device()
         serial = selected.serial if selected and selected.is_ready else None
 
+        if self.device_mgr.is_device_locked(serial):
+            self._status_dot.configure(
+                text="● 스마트폰이 잠겨 있습니다! 잠금을 먼저 풀어야 터치가 작동합니다",
+                text_color="#FBBF24",
+            )
+            self._schedule_log(
+                "[주의] 스마트폰이 잠금 상태입니다. 잠금을 해제해야 PC에서 터치가 정상 작동합니다."
+            )
+
         ok, msg = self.device_mgr.launch_scrcpy(options, serial=serial)
         if not ok:
             self._schedule_log(f"[실패] {msg}")
@@ -932,6 +941,7 @@ class LauncherApp(ctk.CTk):
         self._game_window = UnifiedGameWindow(
             self,
             scrcpy_title=opts.window_title,
+            config_mgr=self.config_mgr,
             always_on_top=opts.always_on_top,
             auto_open_calc=opts.auto_open_calc,
             on_log=self._schedule_log,
