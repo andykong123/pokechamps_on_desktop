@@ -416,7 +416,7 @@ class LauncherApp(ctk.CTk):
         self._stay_awake_var = ctk.BooleanVar(value=True)
         self._audio_var = ctk.BooleanVar(value=True)
         self._always_on_top_var = ctk.BooleanVar(value=False)
-        self._keep_app_var = ctk.BooleanVar(value=True)
+        self._close_app_on_exit_var = ctk.BooleanVar(value=True)
         self._korean_uhid_var = ctk.BooleanVar(value=True)
         self._auto_open_calc_var = ctk.BooleanVar(value=True)
         self._block_mouse_var = ctk.BooleanVar(value=True)
@@ -460,15 +460,15 @@ class LauncherApp(ctk.CTk):
             command=self._on_option_changed,
         ).grid(row=1, column=1, sticky="w", pady=3)
 
-        self._keep_app_cb = ctk.CTkCheckBox(
+        self._close_app_on_exit_cb = ctk.CTkCheckBox(
             grid,
-            text="창 닫아도 앱 유지 (--no-vd-destroy-content)",
-            variable=self._keep_app_var,
+            text="종료 시 폰에서도 앱 함께 끄기 (am force-stop)",
+            variable=self._close_app_on_exit_var,
             font=cb_font,
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
         )
-        self._keep_app_cb.grid(row=2, column=0, sticky="w", pady=3)
+        self._close_app_on_exit_cb.grid(row=2, column=0, sticky="w", pady=3)
 
         ctk.CTkCheckBox(
             grid,
@@ -588,7 +588,7 @@ class LauncherApp(ctk.CTk):
         self._vd_size_var.set(vd_label)
         pkg = opts.target_app_package or DEFAULT_APP_PACKAGE
         self._app_pkg_entry.insert(0, pkg)
-        self._keep_app_var.set(opts.keep_app_on_close)
+        self._close_app_on_exit_var.set(opts.close_app_on_exit)
         self._korean_uhid_var.set(opts.korean_keyboard_uhid)
         self._auto_open_calc_var.set(opts.auto_open_calc)
         self._block_mouse_var.set(opts.block_mouse_shortcuts)
@@ -617,7 +617,7 @@ class LauncherApp(ctk.CTk):
             display_mode=DISPLAY_MODE_VIRTUAL,
             virtual_display_size=vd_key,
             target_app_package=self._app_pkg_entry.get().strip() or DEFAULT_APP_PACKAGE,
-            keep_app_on_close=self._keep_app_var.get(),
+            close_app_on_exit=self._close_app_on_exit_var.get(),
             korean_keyboard_uhid=self._korean_uhid_var.get(),
             auto_open_calc=self._auto_open_calc_var.get(),
             block_mouse_shortcuts=self._block_mouse_var.get(),
@@ -972,6 +972,14 @@ class LauncherApp(ctk.CTk):
 
     def _on_close(self) -> None:
         self._closing = True
+        opts = self._collect_launch_options()
+        was_running = self.device_mgr.is_scrcpy_running
         self._close_scrcpy_toolbar()
-        self.device_mgr.stop_scrcpy()
+        self.device_mgr.stop_scrcpy(force_stop=opts.close_app_on_exit)
+        if not was_running and opts.close_app_on_exit and opts.target_app_package:
+            selected = self._get_selected_device()
+            if selected is not None and selected.is_ready:
+                self.device_mgr.force_stop_app(
+                    opts.target_app_package, serial=selected.serial
+                )
         self.destroy()

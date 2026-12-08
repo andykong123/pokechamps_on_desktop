@@ -167,6 +167,9 @@ class DeviceManager:
         self._scrcpy_proc: subprocess.Popen[str] | None = None
         self._scrcpy_lock = threading.Lock()
         self._last_tracked_rect: tuple[int, int, int, int] | None = None
+        self._last_serial: str | None = None
+        self._last_package: str = ""
+        self._last_close_app_on_exit: bool = True
 
     def _log(self, message: str) -> None:
         if self._on_log:
@@ -260,6 +263,17 @@ class DeviceManager:
     def disconnect_device(self, target: str) -> tuple[bool, str]:
         """Disconnect a wireless ADB target."""
         rc, output = self.run_adb(["disconnect", target.strip()], log_command=True, timeout=10)
+        return (rc == 0, output)
+
+    def force_stop_app(
+        self, package: str, serial: str | None = None
+    ) -> tuple[bool, str]:
+        """Force-stop an Android app on the connected device via `adb shell am force-stop`."""
+        pkg = package.strip()
+        if not pkg:
+            return (False, "패키지명이 비어 있습니다.")
+        args = (["-s", serial] if serial else []) + ["shell", "am", "force-stop", pkg]
+        rc, output = self.run_adb(args, log_command=True, timeout=4)
         return (rc == 0, output)
 
     def is_device_locked(self, serial: str | None = None) -> bool:
@@ -364,6 +378,9 @@ class DeviceManager:
 
             self._scrcpy_proc = proc
             self._last_tracked_rect = None
+            self._last_serial = serial
+            self._last_package = options.target_app_package.strip()
+            self._last_close_app_on_exit = options.close_app_on_exit
 
         if self._on_scrcpy_state_change:
             self._on_scrcpy_state_change(True)
@@ -416,19 +433,26 @@ class DeviceManager:
             if rect is not None:
                 self._last_tracked_rect = rect
 
-    def stop_scrcpy(self) -> None:
-        """Gracefully stop the running scrcpy process, if any."""
+    def stop_scrcpy(self, *, force_stop: bool | None = None) -> None:
+        """Gracefully stop the running scrcpy process and optionally force-stop the app."""
         with self._scrcpy_lock:
             proc = self._scrcpy_proc
+            serial = self._last_serial
+            package = self._last_package
+            should_force_stop = (
+                self._last_close_app_on_exit if force_stop is None else force_stop
+            )
 
-        if proc is None or proc.poll() is not None:
-            return
+        if proc is not None and proc.poll() is None:
+            self._log("[알림] scrcpy 종료 요청 중...")
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            except OSError:
+                pass
 
-        self._log("[알림] scrcpy 종료 요청 중...")
-        try:
-            proc.terminate()
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        except OSError:
-            pass
+        if should_force_stop and package:
+            self._log(f"[알림] 스마트폰에서 앱 종료 중: {package}")
+            self.force_stop_app(package, serial=serial)

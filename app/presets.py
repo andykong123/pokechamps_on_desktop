@@ -83,7 +83,7 @@ class LaunchOptions:
     display_mode: str = DISPLAY_MODE_VIRTUAL
     virtual_display_size: str = DEFAULT_VIRTUAL_DISPLAY_KEY
     target_app_package: str = DEFAULT_APP_PACKAGE
-    keep_app_on_close: bool = True
+    close_app_on_exit: bool = True
     korean_keyboard_uhid: bool = True
     auto_open_calc: bool = True
     block_mouse_shortcuts: bool = True
@@ -127,7 +127,7 @@ def build_scrcpy_args(
     else:
         args.append("--new-display")
 
-    if options.keep_app_on_close:
+    if not options.close_app_on_exit:
         args.append("--no-vd-destroy-content")
 
     pkg = options.target_app_package.strip()

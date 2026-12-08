@@ -28,7 +28,7 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(opts.display_mode, DISPLAY_MODE_VIRTUAL)
             self.assertEqual(opts.virtual_display_size, "device_default")
             self.assertEqual(opts.target_app_package, "jp.pokemon.pokemonchampions")
-            self.assertTrue(opts.keep_app_on_close)
+            self.assertTrue(opts.close_app_on_exit)
             self.assertTrue(opts.turn_screen_off)
             self.assertTrue(opts.stay_awake)
             self.assertTrue(opts.enable_audio)
@@ -103,7 +103,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
             display_mode=DISPLAY_MODE_VIRTUAL,
             virtual_display_size="fhd_landscape",
             target_app_package="jp.pokemon.pokemonchampions",
-            keep_app_on_close=True,
+            close_app_on_exit=False,
             turn_screen_off=True,  # Turns off panel without locking Android
             stay_awake=True,
             enable_audio=True,
@@ -125,7 +125,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
             display_mode=DISPLAY_MODE_VIRTUAL,
             virtual_display_size="device_default",
             target_app_package="jp.pokemon.pokemonchampions",
-            keep_app_on_close=True,
+            close_app_on_exit=True,
             turn_screen_off=True,
             stay_awake=True,
             enable_audio=True,
@@ -144,7 +144,6 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "-s",
                 "R3CT80ABCDE",
                 "--new-display",
-                "--no-vd-destroy-content",
                 "--start-app=jp.pokemon.pokemonchampions",
                 "--max-fps=120",
                 "--video-bit-rate=20M",
@@ -168,7 +167,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
             preset="wireless_60",
             display_mode=DISPLAY_MODE_VIRTUAL,
             virtual_display_size="device_default",
-            keep_app_on_close=False,
+            close_app_on_exit=True,
             turn_screen_off=False,
             stay_awake=False,
             enable_audio=False,
