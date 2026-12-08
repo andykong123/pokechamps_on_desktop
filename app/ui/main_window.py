@@ -943,6 +943,7 @@ class LauncherApp(ctk.CTk):
         self._toolbar = ScrcpyToolbar(
             self,
             window_title=opts.window_title,
+            config_mgr=self.config_mgr,
             always_on_top=opts.always_on_top,
             auto_open_calc=opts.auto_open_calc,
             on_log=self._schedule_log,

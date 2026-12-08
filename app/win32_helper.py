@@ -19,9 +19,20 @@ SW_SHOWNA = 8
 SW_RESTORE = 9
 GA_ROOT = 2
 GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
 WS_EX_LAYERED = 0x00080000
 LWA_ALPHA = 0x00000002
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
+VK_CONTROL = 0x11
+VK_V = 0x56
+VK_RETURN = 0x0D
+VK_DOWN = 0x28
+INPUT_MOUSE = 0
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
 SWP_NOSIZE = 0x0001
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
@@ -306,6 +317,113 @@ def set_window_opacity(hwnd: int, percent: int) -> None:
         user32.SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA)
     except OSError:
         pass
+
+
+def make_tool_window(hwnd: int) -> None:
+    """Hide a docked overlay window from the Windows taskbar using WS_EX_TOOLWINDOW."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        user32 = ctypes.windll.user32
+        if not user32.IsWindow(hwnd):
+            return
+        ex_style = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
+        new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+        if new_style != ex_style:
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+    except OSError:
+        pass
+
+
+def set_clipboard_text(text: str) -> bool:
+    """Write Unicode text to the Windows clipboard via Win32 API."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GlobalAlloc.argtypes = [ctypes.wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = ctypes.wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = [ctypes.wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.wintypes.HGLOBAL]
+    user32.SetClipboardData.argtypes = [ctypes.wintypes.UINT, ctypes.wintypes.HANDLE]
+
+    if not user32.OpenClipboard(0):
+        return False
+    try:
+        user32.EmptyClipboard()
+        encoded = (text + "\0").encode("utf-16-le")
+        hglobal = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+        if not hglobal:
+            return False
+        ptr = kernel32.GlobalLock(hglobal)
+        if not ptr:
+            return False
+        try:
+            ctypes.memmove(ptr, encoded, len(encoded))
+        finally:
+            kernel32.GlobalUnlock(hglobal)
+        user32.SetClipboardData(CF_UNICODETEXT, hglobal)
+        return True
+    except OSError:
+        return False
+    finally:
+        user32.CloseClipboard()
+
+
+def click_and_paste_in_window(
+    hwnd: int, rel_x: float, rel_y: float, text: str
+) -> bool:
+    """Click a relative (x, y) position in a window, paste text, and confirm with Enter."""
+    if sys.platform != "win32" or not hwnd or not text.strip():
+        return False
+    rect = get_window_rect(hwnd, visible_frame=True)
+    if rect is None:
+        return False
+    left, top, width, height = rect
+    target_x = int(left + width * rel_x)
+    target_y = int(top + height * rel_y)
+
+    try:
+        user32 = ctypes.windll.user32
+        user32.SetForegroundWindow(hwnd)
+        time.sleep(0.05)
+
+        user32.SetCursorPos(target_x, target_y)
+        time.sleep(0.03)
+        _send_inputs(
+            [
+                INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTDOWN)),
+                INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTUP)),
+            ]
+        )
+        time.sleep(0.22)
+
+        if not set_clipboard_text(text.strip()):
+            return False
+
+        # Select all & paste (Ctrl+V)
+        _send_inputs(
+            [
+                _make_key_input(VK_CONTROL, key_up=False),
+                _make_key_input(VK_V, key_up=False),
+                _make_key_input(VK_V, key_up=True),
+                _make_key_input(VK_CONTROL, key_up=True),
+            ]
+        )
+        time.sleep(0.28)
+
+        # Press Enter to confirm top search match in damage-calc.com
+        _send_inputs(
+            [
+                _make_key_input(VK_RETURN, key_up=False),
+                _make_key_input(VK_RETURN, key_up=True),
+            ]
+        )
+        time.sleep(0.12)
+        return True
+    except OSError:
+        return False
 
 
 def close_window(hwnd: int) -> None:

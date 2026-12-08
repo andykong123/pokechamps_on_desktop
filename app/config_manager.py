@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from app.ocr_scanner import DEFAULT_OPPONENT_ROI, DEFAULT_PLAYER_ROI
 from app.paths import get_config_path
 from app.presets import (
     DEFAULT_PRESET_KEY,
@@ -42,6 +43,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "ui": {
         "console_expanded": False,
+    },
+    "ocr": {
+        "opponent_roi": DEFAULT_OPPONENT_ROI,
+        "player_roi": DEFAULT_PLAYER_ROI,
     },
 }
 
@@ -176,4 +181,22 @@ class ConfigManager:
     @console_expanded.setter
     def console_expanded(self, value: bool) -> None:
         self.data["ui"]["console_expanded"] = bool(value)
+        self.save()
+
+    # --- OCR ROI settings ---
+
+    def get_ocr_rois(self) -> tuple[list[float], list[float]]:
+        ocr = self.data.get("ocr", {})
+        opp = ocr.get("opponent_roi", DEFAULT_OPPONENT_ROI)
+        plr = ocr.get("player_roi", DEFAULT_PLAYER_ROI)
+        if not isinstance(opp, list) or len(opp) != 4:
+            opp = list(DEFAULT_OPPONENT_ROI)
+        if not isinstance(plr, list) or len(plr) != 4:
+            plr = list(DEFAULT_PLAYER_ROI)
+        return ([float(v) for v in opp], [float(v) for v in plr])
+
+    def save_ocr_rois(self, opponent_roi: list[float], player_roi: list[float]) -> None:
+        self.data.setdefault("ocr", {})
+        self.data["ocr"]["opponent_roi"] = [round(float(v), 4) for v in opponent_roi]
+        self.data["ocr"]["player_roi"] = [round(float(v), 4) for v in player_roi]
         self.save()

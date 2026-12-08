@@ -192,5 +192,17 @@ class TestWin32Helper(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(INPUT), expected)
 
 
+class TestOcrHelpers(unittest.TestCase):
+    def test_clean_ocr_pokemon_name_and_roi_bbox(self) -> None:
+        from app.ocr_scanner import clean_ocr_pokemon_name, roi_to_screen_bbox
+
+        self.assertEqual(clean_ocr_pokemon_name("갑 주 무 사 ♂ 100%"), "갑주무사")
+        self.assertEqual(clean_ocr_pokemon_name("브리두라스!"), "브리두라스")
+        self.assertEqual(
+            roi_to_screen_bbox((100, 50, 1000, 500), [0.1, 0.2, 0.5, 0.4]),
+            (200, 150, 600, 250),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

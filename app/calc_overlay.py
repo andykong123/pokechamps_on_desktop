@@ -1,4 +1,4 @@
-"""Embedded WebView2 floating overlay for https://damage-calc.com/."""
+"""Embedded frameless WebView2 side panel for https://damage-calc.com/."""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ from typing import Callable
 
 from app.paths import get_app_dir
 from app.win32_helper import (
+    click_and_paste_in_window,
     close_window,
     find_window_by_title,
     get_virtual_screen_bounds,
     get_window_rect,
+    make_tool_window,
     set_window_bounds_visible,
     set_window_opacity,
     set_window_visible,
@@ -21,14 +23,18 @@ from app.win32_helper import (
 
 CALC_URL = "https://damage-calc.com/"
 CALC_WINDOW_TITLE = "Pokemon Champions Damage Calc"
-DEFAULT_CALC_WIDTH = 520
+DEFAULT_CALC_WIDTH = 470
 MIN_CALC_WIDTH = 360
-CALC_GAP_PX = 4
-OPACITY_STEPS = (100, 88, 75)
+CALC_GAP_PX = 0
+OPACITY_STEPS = (100, 90, 78)
+
+# Relative (x, y) click targets inside damage-calc.com panel for Attacker / Defender search
+ATTACKER_SLOT_REL = (0.25, 0.21)
+DEFENDER_SLOT_REL = (0.25, 0.56)
 
 
 def run_calc_overlay_process() -> None:
-    """Entry point for the child WebView2 process (`--calc-overlay`)."""
+    """Entry point for the child frameless WebView2 process (`--calc-overlay`)."""
     import webview
 
     storage_dir = get_app_dir() / ".calc_webview2"
@@ -40,7 +46,9 @@ def run_calc_overlay_process() -> None:
         width=DEFAULT_CALC_WIDTH,
         height=760,
         min_size=(MIN_CALC_WIDTH, 400),
-        on_top=True,
+        on_top=False,
+        frameless=True,
+        easy_drag=False,
         resizable=True,
         background_color="#0F172A",
     )
@@ -59,7 +67,7 @@ def _build_overlay_launch_cmd() -> list[str]:
 
 
 class DamageCalcOverlay:
-    """Manages an embedded WebView2 child window overlaid on/beside the game window."""
+    """Manages a frameless WebView2 panel flush-docked to the scrcpy game window."""
 
     def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
         self._on_log = on_log
@@ -68,12 +76,17 @@ class DamageCalcOverlay:
         self._visible: bool = False
         self._launched_at: float = 0.0
         self._last_target_rect: tuple[int, int, int, int] | None = None
+        self._last_topmost: bool | None = None
         self._preferred_width: int = DEFAULT_CALC_WIDTH
-        self._opacity_index: int = 1  # Default 88% sleek translucent overlay
+        self._opacity_index: int = 0  # Default 100% solid seamless side panel
 
     @property
     def is_visible(self) -> bool:
         return self._visible
+
+    @property
+    def hwnd(self) -> int:
+        return self._hwnd
 
     @property
     def opacity_percent(self) -> int:
@@ -87,12 +100,12 @@ class DamageCalcOverlay:
         return self._proc is not None and self._proc.poll() is None
 
     def toggle(self) -> bool:
-        """Toggle overlay visibility. Spawns WebView2 on first open; hides/shows instantly after."""
+        """Toggle panel visibility. Spawns WebView2 on first open; hides/shows instantly after."""
         if self._visible:
             self._visible = False
             if self._hwnd:
                 set_window_visible(self._hwnd, False)
-            self._log("[계산기] 오버레이 숨김 (상태 유지됨)")
+            self._log("[계산기] 패널 숨김 (상태 유지됨)")
             return False
 
         if self._is_process_alive() and self._hwnd:
@@ -100,14 +113,14 @@ class DamageCalcOverlay:
             self._last_target_rect = None
             set_window_visible(self._hwnd, True)
             set_window_opacity(self._hwnd, self.opacity_percent)
-            self._log("[계산기] 오버레이 다시 표시")
+            self._log("[계산기] 패널 다시 표시")
             return True
 
         return self._spawn()
 
     def _spawn(self) -> bool:
         cmd = _build_overlay_launch_cmd()
-        self._log("[계산기] 내장 WebView2 오버레이 실행 (https://damage-calc.com/)")
+        self._log("[계산기] 일체형 WebView2 계산기 패널 실행 (https://damage-calc.com/)")
         try:
             creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             self._proc = subprocess.Popen(
@@ -117,23 +130,47 @@ class DamageCalcOverlay:
                 creationflags=creationflags,
             )
         except OSError as exc:
-            self._log(f"[오류] WebView2 오버레이 실행 실패: {exc}")
+            self._log(f"[오류] WebView2 패널 실행 실패: {exc}")
             return False
 
         self._hwnd = 0
         self._visible = True
         self._launched_at = time.monotonic()
         self._last_target_rect = None
+        self._last_topmost = None
         return True
 
     def cycle_opacity(self) -> int:
-        """Cycle translucent opacity (100% -> 88% -> 75%)."""
+        """Cycle opacity (100% -> 90% -> 78%)."""
         self._opacity_index = (self._opacity_index + 1) % len(OPACITY_STEPS)
         pct = self.opacity_percent
         if self._hwnd and self._visible:
             set_window_opacity(self._hwnd, pct)
-        self._log(f"[계산기] 오버레이 투명도: {pct}%")
+        self._log(f"[계산기] 패널 투명도: {pct}%")
         return pct
+
+    def apply_scanned_pokemon(
+        self, *, attacker: str = "", defender: str = ""
+    ) -> None:
+        """Automate entering OCR-recognized Korean Pokémon names into damage-calc.com."""
+        if not self._hwnd or not self._visible:
+            self._log("[OCR] 계산기 패널이 열려 있지 않아 자동 반영을 건너뜁니다.")
+            return
+
+        if attacker:
+            ok = click_and_paste_in_window(
+                self._hwnd, ATTACKER_SLOT_REL[0], ATTACKER_SLOT_REL[1], attacker
+            )
+            self._log(
+                f"[OCR→계산기] 공격측({attacker}) 반영 {'성공' if ok else '실패'}"
+            )
+        if defender:
+            ok = click_and_paste_in_window(
+                self._hwnd, DEFENDER_SLOT_REL[0], DEFENDER_SLOT_REL[1], defender
+            )
+            self._log(
+                f"[OCR→계산기] 방어측({defender}) 반영 {'성공' if ok else '실패'}"
+            )
 
     def set_temporarily_hidden(self, hidden: bool) -> None:
         """Temporarily hide/restore the calculator when the game window is minimized."""
@@ -144,9 +181,10 @@ class DamageCalcOverlay:
             self._last_target_rect = None
 
     def close(self) -> None:
-        """Terminate the WebView2 overlay child process cleanly."""
+        """Terminate the WebView2 panel child process cleanly."""
         self._visible = False
         self._last_target_rect = None
+        self._last_topmost = None
         if self._hwnd:
             close_window(self._hwnd)
             self._hwnd = 0
@@ -157,8 +195,13 @@ class DamageCalcOverlay:
                 pass
         self._proc = None
 
-    def sync_to_target(self, target_rect: tuple[int, int, int, int]) -> bool:
-        """Dock the WebView2 overlay beside (windowed) or inside-right (maximized) target_rect."""
+    def sync_to_target(
+        self,
+        target_rect: tuple[int, int, int, int],
+        *,
+        topmost: bool = False,
+    ) -> bool:
+        """Dock flush (0px gap) beside target_rect or float inside-right when maximized."""
         if not self._visible:
             return False
 
@@ -172,6 +215,7 @@ class DamageCalcOverlay:
             found = find_window_by_title(CALC_WINDOW_TITLE)
             if found:
                 self._hwnd = found
+                make_tool_window(self._hwnd)
                 set_window_opacity(self._hwnd, self.opacity_percent)
             else:
                 if time.monotonic() - self._launched_at > 15.0:
@@ -181,38 +225,39 @@ class DamageCalcOverlay:
 
         current_calc_rect = get_window_rect(self._hwnd, visible_frame=True)
         if current_calc_rect is None:
-            # User clicked X on the WebView2 window
             self._hwnd = 0
             self._visible = False
             self._last_target_rect = None
             return False
 
         # Preserve manual width adjustments made by the user
-        if self._last_target_rect == target_rect:
+        if self._last_target_rect == target_rect and self._last_topmost == topmost:
             if current_calc_rect[2] >= MIN_CALC_WIDTH:
                 self._preferred_width = current_calc_rect[2]
             return True
 
         left, top, width, height = target_rect
         min_x, max_x = get_virtual_screen_bounds()
-        calc_w = max(MIN_CALC_WIDTH, min(self._preferred_width, max(MIN_CALC_WIDTH, width - 80)))
+        calc_w = max(
+            MIN_CALC_WIDTH, min(self._preferred_width, max(MIN_CALC_WIDTH, width - 80))
+        )
 
         right_x = left + width + CALC_GAP_PX
         if right_x + calc_w <= max_x:
-            # Windowed mode with room on the right: dock flush outside right edge
+            # Flush with exact right edge of game window (0px gap, same top & height)
             calc_x = right_x
             calc_y = top
             calc_h = max(400, height)
         elif left - calc_w - CALC_GAP_PX >= min_x:
-            # Room on the left: dock flush outside left edge
+            # Flush with exact left edge of game window
             calc_x = left - calc_w - CALC_GAP_PX
             calc_y = top
             calc_h = max(400, height)
         else:
-            # Maximized / full-width game window: float cleanly over the right side
-            calc_x = left + width - calc_w - 14
-            calc_y = max(top + 42, 42)
-            calc_h = max(400, height - 64)
+            # Maximized / full-width game window: dock flush inside right edge below title bar
+            calc_x = left + width - calc_w
+            calc_y = max(top + 36, 36)
+            calc_h = max(400, height - 40)
 
         set_window_bounds_visible(
             self._hwnd,
@@ -220,8 +265,9 @@ class DamageCalcOverlay:
             calc_y,
             calc_w,
             calc_h,
-            topmost=True,
+            topmost=topmost,
         )
         set_window_opacity(self._hwnd, self.opacity_percent)
         self._last_target_rect = target_rect
+        self._last_topmost = topmost
         return True
