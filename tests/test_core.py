@@ -113,6 +113,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
         self.assertIn("--new-display=1920x1080", cmd)
         self.assertIn("--no-vd-destroy-content", cmd)
         self.assertIn("--start-app=jp.pokemon.pokemonchampions", cmd)
+        self.assertIn("--mouse-bind=----:bhsn", cmd)
         self.assertIn("--keyboard=uhid", cmd)
         self.assertIn("--turn-screen-off", cmd)
         self.assertIn("--stay-awake", cmd)
@@ -141,6 +142,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "R3CT80ABCDE",
                 "--max-fps=120",
                 "--video-bit-rate=20M",
+                "--mouse-bind=----:bhsn",
                 "--keyboard=uhid",
                 "--turn-screen-off",
                 "--stay-awake",

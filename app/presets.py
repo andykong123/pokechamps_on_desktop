@@ -84,6 +84,8 @@ class LaunchOptions:
     target_app_package: str = ""
     keep_app_on_close: bool = True
     korean_keyboard_uhid: bool = True
+    auto_open_calc: bool = True
+    block_mouse_shortcuts: bool = True
     turn_screen_off: bool = True
     stay_awake: bool = True
     enable_audio: bool = True
@@ -134,6 +136,10 @@ def build_scrcpy_args(
 
     args.append(f"--max-fps={preset.max_fps}")
     args.append(f"--video-bit-rate={preset.video_bit_rate}")
+
+    # Ignore accidental right/middle/side clicks (Back/Home); Shift+click still works.
+    if options.block_mouse_shortcuts:
+        args.append("--mouse-bind=----:bhsn")
 
     # Emulate physical HID keyboard so Android's Korean IME works (Hangul/English).
     if options.korean_keyboard_uhid:

@@ -419,6 +419,8 @@ class LauncherApp(ctk.CTk):
         self._always_on_top_var = ctk.BooleanVar(value=False)
         self._keep_app_var = ctk.BooleanVar(value=True)
         self._korean_uhid_var = ctk.BooleanVar(value=True)
+        self._auto_open_calc_var = ctk.BooleanVar(value=True)
+        self._block_mouse_var = ctk.BooleanVar(value=True)
 
         cb_font = ctk.CTkFont(family="Malgun Gothic", size=12)
 
@@ -477,6 +479,24 @@ class LauncherApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
         ).grid(row=2, column=1, sticky="w", pady=3)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="실행 시 데미지 계산기 자동 열기",
+            variable=self._auto_open_calc_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=3, column=0, sticky="w", pady=3)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="우클릭/휠클릭 튕김 방지 (Shift+클릭 허용)",
+            variable=self._block_mouse_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=3, column=1, sticky="w", pady=3)
 
         # Shortcut tip row
         ctk.CTkLabel(
@@ -577,6 +597,8 @@ class LauncherApp(ctk.CTk):
             self._app_pkg_entry.insert(0, opts.target_app_package)
         self._keep_app_var.set(opts.keep_app_on_close)
         self._korean_uhid_var.set(opts.korean_keyboard_uhid)
+        self._auto_open_calc_var.set(opts.auto_open_calc)
+        self._block_mouse_var.set(opts.block_mouse_shortcuts)
 
         preset_label = self._preset_key_to_label.get(
             opts.preset, PRESETS[DEFAULT_PRESET_KEY].label
@@ -610,6 +632,8 @@ class LauncherApp(ctk.CTk):
             target_app_package=self._app_pkg_entry.get().strip(),
             keep_app_on_close=self._keep_app_var.get(),
             korean_keyboard_uhid=self._korean_uhid_var.get(),
+            auto_open_calc=self._auto_open_calc_var.get(),
+            block_mouse_shortcuts=self._block_mouse_var.get(),
             turn_screen_off=self._screen_off_var.get(),
             stay_awake=self._stay_awake_var.get(),
             enable_audio=self._audio_var.get(),
@@ -920,6 +944,7 @@ class LauncherApp(ctk.CTk):
             self,
             window_title=opts.window_title,
             always_on_top=opts.always_on_top,
+            auto_open_calc=opts.auto_open_calc,
             on_log=self._schedule_log,
         )
 

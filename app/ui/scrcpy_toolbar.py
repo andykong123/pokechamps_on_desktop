@@ -31,11 +31,14 @@ class ScrcpyToolbar(ctk.CTkToplevel):
         *,
         window_title: str,
         always_on_top: bool = False,
+        auto_open_calc: bool = True,
         on_log: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(master)
         self._window_title = window_title
         self._always_on_top = always_on_top
+        self._auto_open_calc = auto_open_calc
+        self._auto_calc_triggered = False
         self._on_log = on_log
         self._target_hwnd: int = 0
         self._closed = False
@@ -151,11 +154,17 @@ class ScrcpyToolbar(ctk.CTkToplevel):
             if self._visible:
                 self.withdraw()
                 self._visible = False
+                self._calc_overlay.set_temporarily_hidden(True)
         else:
             if not self._visible:
                 self.deiconify()
                 self.update_idletasks()
                 self._visible = True
+                self._calc_overlay.set_temporarily_hidden(False)
+
+            if self._auto_open_calc and not self._auto_calc_triggered:
+                self._auto_calc_triggered = True
+                self._toggle_calculator()
 
             self_hwnd = get_root_hwnd(self.winfo_id())
             tb_rect = get_window_rect(self_hwnd, visible_frame=False)

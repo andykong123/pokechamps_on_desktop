@@ -135,6 +135,14 @@ class DamageCalcOverlay:
         self._log(f"[계산기] 오버레이 투명도: {pct}%")
         return pct
 
+    def set_temporarily_hidden(self, hidden: bool) -> None:
+        """Temporarily hide/restore the calculator when the game window is minimized."""
+        if not self._visible or not self._hwnd:
+            return
+        set_window_visible(self._hwnd, not hidden)
+        if not hidden:
+            self._last_target_rect = None
+
     def close(self) -> None:
         """Terminate the WebView2 overlay child process cleanly."""
         self._visible = False
