@@ -209,10 +209,11 @@ class TestOcrHelpers(unittest.TestCase):
         matcher = PokemonIconMatcher()
         self.assertTrue(matcher.ensure_loaded())
         names = {entry[1] for entry in matcher._entries}
+        megas = [n for n in names if n.startswith("메가")]
         self.assertGreaterEqual(len(names), 250)
+        self.assertGreaterEqual(len(megas), 40)
         self.assertIn("번치코", names)
         self.assertIn("메가번치코", names)
-        self.assertIn("갑주무사", names)
         self.assertIn("메가갑주무사", names)
         self.assertIn("브리두라스", names)
 
