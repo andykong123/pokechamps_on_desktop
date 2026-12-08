@@ -362,21 +362,21 @@ class UnifiedGameWindow(ctk.CTkToplevel):
                         ),
                     )
 
-                # Auto-fill into embedded damage-calc.com panel
+                # Auto-fill into embedded damage-calc.com panel (Defender first, then Attacker)
                 if self._calc_visible and self._calc_hwnd:
-                    if plr_final:
-                        click_and_paste_in_window(
-                            self._calc_hwnd,
-                            ATTACKER_SLOT_REL[0],
-                            ATTACKER_SLOT_REL[1],
-                            plr_final,
-                        )
                     if opp_final:
                         click_and_paste_in_window(
                             self._calc_hwnd,
                             DEFENDER_SLOT_REL[0],
                             DEFENDER_SLOT_REL[1],
                             opp_final,
+                        )
+                    if plr_final:
+                        click_and_paste_in_window(
+                            self._calc_hwnd,
+                            ATTACKER_SLOT_REL[0],
+                            ATTACKER_SLOT_REL[1],
+                            plr_final,
                         )
             finally:
                 self._scan_in_flight = False

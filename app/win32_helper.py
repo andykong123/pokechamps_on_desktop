@@ -40,6 +40,7 @@ DWMWA_EXTENDED_FRAME_BOUNDS = 9
 VK_CONTROL = 0x11
 VK_V = 0x56
 VK_RETURN = 0x0D
+VK_ESCAPE = 0x1B
 VK_DOWN = 0x28
 INPUT_MOUSE = 0
 MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -581,13 +582,26 @@ def click_and_paste_in_window(
                 _make_key_input(VK_CONTROL, key_up=True),
             ]
         )
-        time.sleep(0.32)
+        time.sleep(0.35)
 
-        # Press Enter to select the top matching Pokémon
+        # Click the first search result row in Flutter damage-calc.com (Enter alone does not select)
+        first_res_x = int(left + width * 0.35)
+        first_res_y = int(top + height * 0.205)
+        user32.SetCursorPos(first_res_x, first_res_y)
+        time.sleep(0.04)
         _send_inputs(
             [
-                _make_key_input(VK_RETURN, key_up=False),
-                _make_key_input(VK_RETURN, key_up=True),
+                INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTDOWN)),
+                INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(dwFlags=MOUSEEVENTF_LEFTUP)),
+            ]
+        )
+        time.sleep(0.22)
+
+        # Safety Escape: if no match existed, cleanly dismiss the search modal so it never stays stuck
+        _send_inputs(
+            [
+                _make_key_input(VK_ESCAPE, key_up=False),
+                _make_key_input(VK_ESCAPE, key_up=True),
             ]
         )
         time.sleep(0.15)
