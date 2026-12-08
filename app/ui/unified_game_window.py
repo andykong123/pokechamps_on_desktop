@@ -17,11 +17,6 @@ from app.calc_overlay import (
     DamageCalcOverlay,
 )
 from app.icon_matcher import PokemonIconMatcher, detect_active_video_rect
-from app.ocr_scanner import (
-    DEFAULT_OPPONENT_ROI,
-    DEFAULT_PLAYER_ROI,
-    scan_battle_pokemon_names,
-)
 from app.win32_helper import (
     attach_window_input,
     click_and_paste_in_window,
@@ -324,34 +319,19 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         def _worker() -> None:
             try:
                 # 0) Auto-strip black/dark-gray letterbox bars around the phone video
-                active_rect, active_img = detect_active_video_rect(game_rect)
+                _active_rect, active_img = detect_active_video_rect(game_rect)
 
-                # 1) Fixed-ROI HP-bar icon matching on active video (immune to nicknames!)
+                # 1) 100% pure HP-bar icon matching (normal + Shiny templates, immune to nicknames!)
                 opp_icon_matches, plr_icon_matches = self._icon_matcher.scan_active_video(
                     active_img, top_k=3
                 )
-                # 2) Fixed-ROI Korean OCR on active video as species confirmation when NOT nicknamed
-                opp_ocr, plr_ocr = scan_battle_pokemon_names(
-                    active_rect,
-                    opponent_roi=DEFAULT_OPPONENT_ROI,
-                    player_roi=DEFAULT_PLAYER_ROI,
-                )
-                opp_species = self._match_species_from_ocr(opp_ocr)
-                plr_species = self._match_species_from_ocr(plr_ocr)
 
-                opp_final = opp_species or (
-                    opp_icon_matches[0].korean_name if opp_icon_matches else ""
-                )
-                plr_final = plr_species or (
-                    plr_icon_matches[0].korean_name if plr_icon_matches else ""
-                )
+                opp_final = opp_icon_matches[0].korean_name if opp_icon_matches else ""
+                plr_final = plr_icon_matches[0].korean_name if plr_icon_matches else ""
 
-                opp_src = "OCR" if opp_species else "아이콘"
-                plr_src = "OCR" if plr_species else "아이콘"
                 if self._on_log:
                     self._on_log(
-                        f"[스캔] 상대({opp_src}): {opp_final or '-'} | "
-                        f"나({plr_src}): {plr_final or '-'}"
+                        f"[아이콘 스캔] 상대: {opp_final or '-'} | 나: {plr_final or '-'}"
                     )
 
                 if not self._closed:

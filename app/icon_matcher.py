@@ -122,32 +122,38 @@ class PokemonIconMatcher:
 
         size = int(data.get("size", 28))
         for item in data.get("pokemon", []):
-            raw = base64.b64decode(item["t"])
-            rgba = np.frombuffer(raw, dtype=np.uint8).reshape((size, size, 4))
-            alpha = rgba[:, :, 3]
-            mask = np.where(alpha > 80, np.uint8(255), np.uint8(0))
-            if int(mask.sum()) < 255 * 20:
-                continue
+            pid = int(item["id"])
+            name = str(item["name"])
+            for field in ("t", "ts"):
+                b64_val = item.get(field)
+                if not b64_val:
+                    continue
+                raw = base64.b64decode(b64_val)
+                rgba = np.frombuffer(raw, dtype=np.uint8).reshape((size, size, 4))
+                alpha = rgba[:, :, 3]
+                mask = np.where(alpha > 80, np.uint8(255), np.uint8(0))
+                if int(mask.sum()) < 255 * 20:
+                    continue
 
-            bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
-            bgr_masked = cv2.bitwise_and(bgr, bgr, mask=mask)
-            edge = _compute_edge_map(bgr_masked)
+                bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+                bgr_masked = cv2.bitwise_and(bgr, bgr, mask=mask)
+                edge = _compute_edge_map(bgr_masked)
 
-            bgr_flip = cv2.flip(bgr, 1)
-            edge_flip = cv2.flip(edge, 1)
-            mask_flip = cv2.flip(mask, 1)
-            self._entries.append(
-                (
-                    int(item["id"]),
-                    str(item["name"]),
-                    bgr,
-                    edge,
-                    mask,
-                    bgr_flip,
-                    edge_flip,
-                    mask_flip,
+                bgr_flip = cv2.flip(bgr, 1)
+                edge_flip = cv2.flip(edge, 1)
+                mask_flip = cv2.flip(mask, 1)
+                self._entries.append(
+                    (
+                        pid,
+                        name,
+                        bgr,
+                        edge,
+                        mask,
+                        bgr_flip,
+                        edge_flip,
+                        mask_flip,
+                    )
                 )
-            )
         return len(self._entries) > 0
 
     def match_image(
@@ -159,7 +165,7 @@ class PokemonIconMatcher:
         q_bgr, q_edge = _prep_query(crop, side=side)
         qh, qw = q_bgr.shape[:2]
 
-        scored: list[IconMatch] = []
+        best_by_name: dict[str, IconMatch] = {}
         for pid, name, bgr, edge, mask, bgr_f, edge_f, mask_f in self._entries:
             best_score = -1.0
             for scale in _MATCH_SCALES:
@@ -189,15 +195,18 @@ class PokemonIconMatcher:
                         continue
 
                     color_sim = 1.0 - float(min_sq)
-                    # Color SQDIFF dominates normal Pokémon; Sobel edge rescues drastic Shiny recolors
-                    combined = max(0.88 * color_sim + 0.12 * float(e_val), 0.72 * float(e_val))
+                    combined = 0.88 * color_sim + 0.12 * float(e_val)
                     if combined > best_score:
                         best_score = combined
 
             if best_score > -1.0:
-                scored.append(IconMatch(species_id=pid, korean_name=name, score=best_score))
+                prev = best_by_name.get(name)
+                if prev is None or best_score > prev.score:
+                    best_by_name[name] = IconMatch(
+                        species_id=pid, korean_name=name, score=best_score
+                    )
 
-        scored.sort(key=lambda m: m.score, reverse=True)
+        scored = sorted(best_by_name.values(), key=lambda m: m.score, reverse=True)
         return scored[:top_k]
 
     def scan_active_video(
