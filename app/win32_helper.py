@@ -18,7 +18,18 @@ SW_HIDE = 0
 SW_SHOWNA = 8
 SW_RESTORE = 9
 GA_ROOT = 2
+GWL_STYLE = -16
 GWL_EXSTYLE = -20
+WS_CHILD = 0x40000000
+WS_VISIBLE = 0x10000000
+WS_POPUP = 0x80000000
+WS_CAPTION = 0x00C00000
+WS_THICKFRAME = 0x00040000
+WS_MINIMIZEBOX = 0x00020000
+WS_MAXIMIZEBOX = 0x00010000
+WS_SYSMENU = 0x00080000
+SWP_NOMOVE = 0x0002
+SWP_FRAMECHANGED = 0x0020
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
 WS_EX_LAYERED = 0x00080000
@@ -333,6 +344,59 @@ def make_tool_window(hwnd: int) -> None:
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
     except OSError:
         pass
+
+
+def resize_child_to_parent(child_hwnd: int, parent_hwnd: int) -> None:
+    """Resize an embedded child HWND to fill its parent's exact physical client rect."""
+    if sys.platform != "win32" or not child_hwnd or not parent_hwnd:
+        return
+    try:
+        user32 = ctypes.windll.user32
+        if not user32.IsWindow(child_hwnd) or not user32.IsWindow(parent_hwnd):
+            return
+        rect = ctypes.wintypes.RECT()
+        if not user32.GetClientRect(parent_hwnd, ctypes.byref(rect)):
+            return
+        width = max(1, rect.right - rect.left)
+        height = max(1, rect.bottom - rect.top)
+        user32.MoveWindow(child_hwnd, 0, 0, width, height, True)
+    except OSError:
+        pass
+
+
+def embed_child_window(child_hwnd: int, parent_hwnd: int) -> bool:
+    """Reparent an external top-level HWND inside parent_hwnd as a seamless WS_CHILD."""
+    if sys.platform != "win32" or not child_hwnd or not parent_hwnd:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        if not user32.IsWindow(child_hwnd) or not user32.IsWindow(parent_hwnd):
+            return False
+        style = int(user32.GetWindowLongW(child_hwnd, GWL_STYLE))
+        strip_mask = (
+            WS_POPUP
+            | WS_CAPTION
+            | WS_THICKFRAME
+            | WS_MINIMIZEBOX
+            | WS_MAXIMIZEBOX
+            | WS_SYSMENU
+        )
+        new_style = (style & ~strip_mask) | WS_CHILD | WS_VISIBLE
+        user32.SetWindowLongW(child_hwnd, GWL_STYLE, new_style)
+        user32.SetParent(child_hwnd, parent_hwnd)
+        user32.SetWindowPos(
+            child_hwnd,
+            0,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+        resize_child_to_parent(child_hwnd, parent_hwnd)
+        return True
+    except OSError:
+        return False
 
 
 def set_clipboard_text(text: str) -> bool:

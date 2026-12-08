@@ -11,6 +11,7 @@ pyinstaller `
     --onefile `
     --windowed `
     --name "PokeChampsLauncher" `
+    --add-data "app\data\pokemon_icon_db.json.gz;app\data" `
     --collect-all customtkinter `
     --collect-all webview `
     --collect-all clr_loader `

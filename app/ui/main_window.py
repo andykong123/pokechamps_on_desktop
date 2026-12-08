@@ -23,7 +23,7 @@ from app.presets import (
 )
 from app.ui.app_picker import AppPickerDialog
 from app.ui.log_console import LogConsole
-from app.ui.scrcpy_toolbar import ScrcpyToolbar
+from app.ui.unified_game_window import UnifiedGameWindow
 
 BG_COLOR = "#0B1120"
 CARD_COLOR = "#131C31"
@@ -64,7 +64,7 @@ class LauncherApp(ctk.CTk):
 
         self._devices: list[AndroidDevice] = []
         self._device_map: dict[str, AndroidDevice] = {}
-        self._toolbar: ScrcpyToolbar | None = None
+        self._game_window: UnifiedGameWindow | None = None
         self._poll_in_flight = False
         self._closing = False
 
@@ -940,19 +940,19 @@ class LauncherApp(ctk.CTk):
     def _show_scrcpy_toolbar(self) -> None:
         self._close_scrcpy_toolbar()
         opts = self._collect_launch_options()
-        self._toolbar = ScrcpyToolbar(
+        self._game_window = UnifiedGameWindow(
             self,
-            window_title=opts.window_title,
-            config_mgr=self.config_mgr,
+            scrcpy_title=opts.window_title,
             always_on_top=opts.always_on_top,
             auto_open_calc=opts.auto_open_calc,
             on_log=self._schedule_log,
+            on_request_stop=self.device_mgr.stop_scrcpy,
         )
 
     def _close_scrcpy_toolbar(self) -> None:
-        if self._toolbar is not None:
-            self._toolbar.close()
-            self._toolbar = None
+        if self._game_window is not None:
+            self._game_window.close()
+            self._game_window = None
 
     def _schedule_save_geometry(self, x: int, y: int, width: int, height: int) -> None:
         if self._closing:

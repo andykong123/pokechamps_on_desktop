@@ -203,6 +203,17 @@ class TestOcrHelpers(unittest.TestCase):
             (200, 150, 600, 250),
         )
 
+    def test_icon_database_loads_1025_korean_pokemon(self) -> None:
+        from app.icon_matcher import PokemonIconMatcher
+
+        matcher = PokemonIconMatcher()
+        self.assertTrue(matcher.ensure_loaded())
+        names = {entry[1] for entry in matcher._entries}
+        self.assertGreaterEqual(len(names), 1000)
+        self.assertIn("번치코", names)
+        self.assertIn("갑주무사", names)
+        self.assertIn("브리두라스", names)
+
 
 if __name__ == "__main__":
     unittest.main()
