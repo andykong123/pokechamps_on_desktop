@@ -23,9 +23,11 @@ from app.ocr_scanner import (
     scan_battle_pokemon_names,
 )
 from app.win32_helper import (
+    attach_window_input,
     click_and_paste_in_window,
     embed_child_window,
     find_window_by_title,
+    get_client_size,
     get_window_rect,
     is_child_of,
     resize_child_to_parent,
@@ -60,6 +62,8 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         self._scrcpy_embedded = False
         self._calc_hwnd: int = 0
         self._calc_embedded = False
+        self._last_game_size: tuple[int, int] | None = None
+        self._last_calc_size: tuple[int, int] | None = None
         self._calc_visible = auto_open_calc
         self._scan_in_flight = False
         self._closed = False
@@ -216,19 +220,29 @@ class UnifiedGameWindow(ctk.CTkToplevel):
                             self._on_log("[통합창] 데미지 계산기를 우측 패널에 완전 밀착 통합했습니다.")
 
         if self._scrcpy_hwnd and is_child_of(self._scrcpy_hwnd, game_parent):
-            resize_child_to_parent(self._scrcpy_hwnd, game_parent)
+            cur_game = get_client_size(game_parent)
+            if cur_game and cur_game != self._last_game_size:
+                resize_child_to_parent(self._scrcpy_hwnd, game_parent)
+                self._last_game_size = cur_game
         if self._calc_visible and self._calc_hwnd and is_child_of(self._calc_hwnd, calc_parent):
-            resize_child_to_parent(self._calc_hwnd, calc_parent)
+            cur_calc = get_client_size(calc_parent)
+            if cur_calc and cur_calc != self._last_calc_size:
+                resize_child_to_parent(self._calc_hwnd, calc_parent)
+                self._last_calc_size = cur_calc
 
         self.after(EMBED_POLL_MS, self._embed_poll_loop)
 
     def _on_game_host_resize(self, _event: tk.Event) -> None:
         if self._scrcpy_embedded and self._scrcpy_hwnd:
-            resize_child_to_parent(self._scrcpy_hwnd, self._game_host.winfo_id())
+            game_parent = self._game_host.winfo_id()
+            resize_child_to_parent(self._scrcpy_hwnd, game_parent)
+            self._last_game_size = get_client_size(game_parent)
 
     def _on_calc_host_resize(self, _event: tk.Event) -> None:
         if self._calc_embedded and self._calc_visible and self._calc_hwnd:
-            resize_child_to_parent(self._calc_hwnd, self._calc_host.winfo_id())
+            calc_parent = self._calc_host.winfo_id()
+            resize_child_to_parent(self._calc_hwnd, calc_parent)
+            self._last_calc_size = get_client_size(calc_parent)
 
     # -------------------------------------------------------------- Panel Toggle
 
@@ -421,6 +435,16 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         if self._closed:
             return
         self._closed = True
+        if self._scrcpy_hwnd:
+            try:
+                attach_window_input(self._game_host.winfo_id(), self._scrcpy_hwnd, False)
+            except Exception:
+                pass
+        if self._calc_hwnd:
+            try:
+                attach_window_input(self._calc_host.winfo_id(), self._calc_hwnd, False)
+            except Exception:
+                pass
         self._calc_overlay.close()
         try:
             self.destroy()

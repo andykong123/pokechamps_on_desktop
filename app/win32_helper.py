@@ -22,6 +22,8 @@ GWL_STYLE = -16
 GWL_EXSTYLE = -20
 WS_CHILD = 0x40000000
 WS_VISIBLE = 0x10000000
+WS_CLIPSIBLINGS = 0x04000000
+WS_CLIPCHILDREN = 0x02000000
 WS_POPUP = 0x80000000
 WS_CAPTION = 0x00C00000
 WS_THICKFRAME = 0x00040000
@@ -380,7 +382,49 @@ def _configure_user32_win_api() -> object:
         ctypes.wintypes.UINT,
     ]
     user32.SetWindowPos.restype = ctypes.wintypes.BOOL
+    user32.EnableWindow.argtypes = [hwnd_t, ctypes.wintypes.BOOL]
+    user32.EnableWindow.restype = ctypes.wintypes.BOOL
+    user32.GetWindowThreadProcessId.argtypes = [hwnd_t, ctypes.POINTER(ctypes.wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = ctypes.wintypes.DWORD
+    user32.AttachThreadInput.argtypes = [
+        ctypes.wintypes.DWORD,
+        ctypes.wintypes.DWORD,
+        ctypes.wintypes.BOOL,
+    ]
+    user32.AttachThreadInput.restype = ctypes.wintypes.BOOL
     return user32
+
+
+def attach_window_input(parent_hwnd: int, child_hwnd: int, attach: bool = True) -> None:
+    """Share Win32 mouse/keyboard focus queue between host and cross-process child."""
+    if sys.platform != "win32" or not parent_hwnd or not child_hwnd:
+        return
+    try:
+        user32 = _configure_user32_win_api()
+        pid1 = ctypes.wintypes.DWORD(0)
+        pid2 = ctypes.wintypes.DWORD(0)
+        tid1 = int(user32.GetWindowThreadProcessId(parent_hwnd, ctypes.byref(pid1)))
+        tid2 = int(user32.GetWindowThreadProcessId(child_hwnd, ctypes.byref(pid2)))
+        if tid1 and tid2 and tid1 != tid2:
+            user32.AttachThreadInput(tid1, tid2, attach)
+    except OSError:
+        pass
+
+
+def get_client_size(hwnd: int) -> tuple[int, int] | None:
+    """Return physical (width, height) of hwnd's client area."""
+    if sys.platform != "win32" or not hwnd:
+        return None
+    try:
+        user32 = _configure_user32_win_api()
+        if not user32.IsWindow(hwnd):
+            return None
+        rect = ctypes.wintypes.RECT()
+        if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+            return None
+        return (max(1, int(rect.right - rect.left)), max(1, int(rect.bottom - rect.top)))
+    except OSError:
+        return None
 
 
 def is_child_of(child_hwnd: int, parent_hwnd: int) -> bool:
@@ -420,6 +464,10 @@ def embed_child_window(child_hwnd: int, parent_hwnd: int) -> bool:
         user32 = _configure_user32_win_api()
         if not user32.IsWindow(child_hwnd) or not user32.IsWindow(parent_hwnd):
             return False
+        parent_style = int(user32.GetWindowLongW(parent_hwnd, GWL_STYLE))
+        if not (parent_style & WS_CLIPCHILDREN):
+            user32.SetWindowLongW(parent_hwnd, GWL_STYLE, parent_style | WS_CLIPCHILDREN)
+
         style = int(user32.GetWindowLongW(child_hwnd, GWL_STYLE))
         strip_mask = (
             WS_POPUP
@@ -429,9 +477,11 @@ def embed_child_window(child_hwnd: int, parent_hwnd: int) -> bool:
             | WS_MAXIMIZEBOX
             | WS_SYSMENU
         )
-        new_style = (style & ~strip_mask) | WS_CHILD | WS_VISIBLE
+        new_style = (style & ~strip_mask) | WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS
         user32.SetWindowLongW(child_hwnd, GWL_STYLE, new_style)
         user32.SetParent(child_hwnd, parent_hwnd)
+        user32.EnableWindow(child_hwnd, True)
+        attach_window_input(parent_hwnd, child_hwnd, True)
 
         rect = ctypes.wintypes.RECT()
         user32.GetClientRect(parent_hwnd, ctypes.byref(rect))
