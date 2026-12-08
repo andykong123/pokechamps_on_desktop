@@ -1,22 +1,24 @@
-"""100% local Pokémon HP-bar icon recognizer (works regardless of custom nicknames)."""
+"""100% local OpenCV masked multi-scale template matcher for Pokémon Champions HP-bar icons."""
 
 from __future__ import annotations
 
+import base64
 import gzip
 import json
-import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
+import numpy as np
 from PIL import Image, ImageGrab
 
 # Fixed relative [x1, y1, x2, y2] ratios for the HP-bar Pokémon portrait badges
-# inside the Pokémon Champions 16:9 battle viewport:
-#   - Opponent badge: top-right HUD (pink/magenta card behind opponent Pokémon)
-#   - Player badge:   bottom-left HUD (periwinkle blue/purple card behind player Pokémon)
-OPPONENT_ICON_ROI: tuple[float, float, float, float] = (0.808, 0.062, 0.862, 0.168)
-PLAYER_ICON_ROI: tuple[float, float, float, float] = (0.018, 0.838, 0.072, 0.944)
+# inside the Pokémon Champions 16:9 battle viewport (slightly padded so template slides cleanly):
+OPPONENT_ICON_ROI: tuple[float, float, float, float] = (0.798, 0.052, 0.868, 0.175)
+PLAYER_ICON_ROI: tuple[float, float, float, float] = (0.010, 0.830, 0.080, 0.952)
+
+_MATCH_SCALES = (0.72, 0.85, 1.0)
 
 
 @dataclass(frozen=True)
@@ -33,91 +35,27 @@ def get_icon_db_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "pokemon_icon_db.json.gz"
 
 
-def _is_hud_background_pixel(r: int, g: int, b: int, side: str) -> bool:
-    """Chroma-key out the fixed Pokémon Champions HUD card background & outer border."""
-    if side == "opponent":
-        # Opponent HUD card has a vivid magenta-pink background (~RGB 215, 35, 130)
-        if r > 155 and g < 105 and b > 75 and (r - g) > 75:
-            return True
-    elif side == "player":
-        # Player HUD card has a vivid periwinkle blue-purple background (~RGB 125, 125, 240)
-        if b > 175 and r > 80 and g > 80 and (b - r) > 40 and (b - g) > 40:
-            return True
-    return False
-
-
-def extract_query_features(
-    crop: Image.Image, *, side: str = "opponent"
-) -> tuple[list[float], list[float]]:
-    """Extract HUD-masked (hsv_hist, rgb_grid) from an in-game HP-bar icon crop."""
-    rgb_img = crop.convert("RGB")
-    w, h = rgb_img.size
-    side_len = min(w, h)
-    margin = int(side_len * 0.08)
-    cx, cy = w // 2, h // 2
-    half = max(4, (side_len // 2) - margin)
-    square = rgb_img.crop((cx - half, cy - half, cx + half, cy + half))
-
-    # Build foreground-masked 32x32 image
-    small32 = square.resize((32, 32), Image.Resampling.BILINEAR)
-    px32 = small32.load()
-    fg_rgba = Image.new("RGBA", (32, 32), (32, 38, 56, 255))
-    fg_px = fg_rgba.load()
-
-    hist = [0.0] * 40
-    for y in range(32):
-        dy = (y - 15.5) / 15.5
-        for x in range(32):
-            dx = (x - 15.5) / 15.5
-            if dx * dx + dy * dy > 0.90:
-                continue
-            r, g, b = px32[x, y]
-            if _is_hud_background_pixel(r, g, b, side):
-                continue
-            fg_px[x, y] = (r, g, b, 255)
-
-            rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
-            mx = max(rf, gf, bf)
-            mn = min(rf, gf, bf)
-            diff = mx - mn
-            v = mx
-            s = 0.0 if mx == 0.0 else diff / mx
-            if s < 0.16:
-                v_bin = min(3, int(v * 4.0))
-                hist[36 + v_bin] += 1.0
-            else:
-                if diff == 0.0:
-                    hue = 0.0
-                elif mx == rf:
-                    hue = ((gf - bf) / diff) % 6.0
-                elif mx == gf:
-                    hue = ((bf - rf) / diff) + 2.0
-                else:
-                    hue = ((rf - gf) / diff) + 4.0
-                h_bin = min(11, int((hue / 6.0) * 12.0))
-                s_bin = 0 if s < 0.45 else (1 if s < 0.75 else 2)
-                hist[h_bin * 3 + s_bin] += 1.0
-
-    h_norm = math.sqrt(sum(v * v for v in hist)) or 1.0
-    hist_unit = [v / h_norm for v in hist]
-
-    grid8 = fg_rgba.convert("RGB").resize((8, 8), Image.Resampling.BILINEAR)
-    raw_rgb = [float(c) for rgb in grid8.get_flattened_data() for c in rgb]
-    g_norm = math.sqrt(sum(v * v for v in raw_rgb)) or 1.0
-    rgb_unit = [v / g_norm for v in raw_rgb]
-    return (hist_unit, rgb_unit)
-
-
-def _dot(a: list[float], b: list[float]) -> float:
-    return sum(x * y for x, y in zip(a, b))
+def _prep_query_bgr(crop: Image.Image) -> np.ndarray:
+    """Normalize query crop to a fixed 48x48 BGR image for fast multi-scale template matching."""
+    rgb = np.array(crop.convert("RGB"), dtype=np.uint8)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    h, w = bgr.shape[:2]
+    target = 48
+    scale = target / float(max(h, w, 1))
+    nh = max(24, int(round(h * scale)))
+    nw = max(24, int(round(w * scale)))
+    return cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
 
 
 class PokemonIconMatcher:
-    """Matches circular HP-bar Pokémon icons against the local Home 3D icon DB."""
+    """Matches HP-bar Pokémon icons using OpenCV masked multi-scale template matching."""
 
     def __init__(self, db_path: Path | None = None) -> None:
         self._db_path = db_path or get_icon_db_path()
-        self._entries: list[tuple[int, str, list[float], list[float], list[float]]] = []
+        # (id, korean_name, bgr_tmpl, mask_tmpl, bgr_flip, mask_flip)
+        self._entries: list[
+            tuple[int, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+        ] = []
         self._loaded = False
 
     def ensure_loaded(self) -> bool:
@@ -128,21 +66,20 @@ class PokemonIconMatcher:
             return False
         with gzip.open(self._db_path, "rb") as gz:
             data = json.loads(gz.read().decode("utf-8"))
+
+        size = int(data.get("size", 28))
         for item in data.get("pokemon", []):
-            h_raw = [float(v) for v in item["h"]]
-            h_norm = math.sqrt(sum(v * v for v in h_raw)) or 1.0
-            h_unit = [v / h_norm for v in h_raw]
-
-            g_raw = [float(v) for v in item["g"]]
-            g_norm = math.sqrt(sum(v * v for v in g_raw)) or 1.0
-            g_unit = [v / g_norm for v in g_raw]
-
-            gf_raw = [float(v) for v in item["gf"]]
-            gf_norm = math.sqrt(sum(v * v for v in gf_raw)) or 1.0
-            gf_unit = [v / gf_norm for v in gf_raw]
-
+            raw = base64.b64decode(item["t"])
+            rgba = np.frombuffer(raw, dtype=np.uint8).reshape((size, size, 4))
+            bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+            alpha = rgba[:, :, 3]
+            mask = np.where(alpha > 80, np.uint8(255), np.uint8(0))
+            if int(mask.sum()) < 255 * 20:
+                continue
+            bgr_flip = cv2.flip(bgr, 1)
+            mask_flip = cv2.flip(mask, 1)
             self._entries.append(
-                (int(item["id"]), str(item["name"]), h_unit, g_unit, gf_unit)
+                (int(item["id"]), str(item["name"]), bgr, mask, bgr_flip, mask_flip)
             )
         return len(self._entries) > 0
 
@@ -151,13 +88,33 @@ class PokemonIconMatcher:
     ) -> list[IconMatch]:
         if not self.ensure_loaded():
             return []
-        q_hist, q_rgb = extract_query_features(crop, side=side)
+
+        q_bgr = _prep_query_bgr(crop)
+        qh, qw = q_bgr.shape[:2]
+
         scored: list[IconMatch] = []
-        for pid, name, h_unit, g_unit, gf_unit in self._entries:
-            s_hist = _dot(q_hist, h_unit)
-            s_rgb = max(_dot(q_rgb, g_unit), _dot(q_rgb, gf_unit))
-            score = 0.65 * s_hist + 0.35 * s_rgb
-            scored.append(IconMatch(species_id=pid, korean_name=name, score=score))
+        for pid, name, bgr, mask, bgr_flip, mask_flip in self._entries:
+            best_score = -1.0
+            for scale in _MATCH_SCALES:
+                th = max(12, int(round(bgr.shape[0] * scale)))
+                tw = max(12, int(round(bgr.shape[1] * scale)))
+                if th >= qh or tw >= qw:
+                    continue
+                for tbgr, tmask in ((bgr, mask), (bgr_flip, mask_flip)):
+                    if scale != 1.0:
+                        sbgr = cv2.resize(tbgr, (tw, th), interpolation=cv2.INTER_AREA)
+                        smask = cv2.resize(tmask, (tw, th), interpolation=cv2.INTER_NEAREST)
+                    else:
+                        sbgr, smask = tbgr, tmask
+                    res = cv2.matchTemplate(
+                        q_bgr, sbgr, cv2.TM_CCOEFF_NORMED, mask=smask
+                    )
+                    _, max_val, _, _ = cv2.minMaxLoc(res)
+                    if np.isfinite(max_val) and max_val > best_score:
+                        best_score = float(max_val)
+            if best_score > -1.0:
+                scored.append(IconMatch(species_id=pid, korean_name=name, score=best_score))
+
         scored.sort(key=lambda m: m.score, reverse=True)
         return scored[:top_k]
 
