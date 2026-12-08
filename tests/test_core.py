@@ -104,7 +104,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
             virtual_display_size="fhd_landscape",
             target_app_package="jp.pokemon.pokemonchampions",
             keep_app_on_close=True,
-            turn_screen_off=True,  # Must be omitted in virtual display mode
+            turn_screen_off=True,  # Turns off panel without locking Android
             stay_awake=True,
             enable_audio=True,
             always_on_top=False,
@@ -113,7 +113,9 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
         self.assertIn("--new-display=1920x1080", cmd)
         self.assertIn("--no-vd-destroy-content", cmd)
         self.assertIn("--start-app=jp.pokemon.pokemonchampions", cmd)
-        self.assertNotIn("--turn-screen-off", cmd)
+        self.assertIn("--turn-screen-off", cmd)
+        self.assertIn("--stay-awake", cmd)
+        self.assertIn("--screen-off-timeout=3600", cmd)
 
     def test_mirror_mode_high_120_with_all_flags(self) -> None:
         opts = LaunchOptions(
@@ -140,6 +142,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "--video-bit-rate=20M",
                 "--turn-screen-off",
                 "--stay-awake",
+                "--screen-off-timeout=3600",
                 "--always-on-top",
                 "--window-title=Pokemon Champions PC",
                 "--window-x=50",

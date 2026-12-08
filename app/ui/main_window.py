@@ -421,7 +421,7 @@ class LauncherApp(ctk.CTk):
 
         self._screen_off_cb = ctk.CTkCheckBox(
             grid,
-            text="스마트폰 화면 끄기 (-S)",
+            text="스마트폰 화면 끄기 (-S · 잠금 없이)",
             variable=self._screen_off_var,
             font=cb_font,
             text_color=TEXT_PRIMARY,
@@ -431,7 +431,7 @@ class LauncherApp(ctk.CTk):
 
         ctk.CTkCheckBox(
             grid,
-            text="화면 꺼짐 방지 (--stay-awake)",
+            text="자동 잠금 방지 (유선+무선 1시간)",
             variable=self._stay_awake_var,
             font=cb_font,
             text_color=TEXT_PRIMARY,
@@ -465,6 +465,15 @@ class LauncherApp(ctk.CTk):
             command=self._on_option_changed,
         )
         self._keep_app_cb.grid(row=2, column=0, columnspan=2, sticky="w", pady=3)
+
+        # Shortcut tip row
+        ctk.CTkLabel(
+            card,
+            text="팁: 물리 전원 버튼으로 잠그면 화면이 꺼집니다. 실행 중 Alt+O (화면 끄기) / Alt+Shift+O (다시 켜기)",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11),
+            text_color="#93C5FD",
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(0, 4))
 
         # Window geometry info row
         geom_row = ctk.CTkFrame(card, fg_color="transparent")
@@ -604,15 +613,9 @@ class LauncherApp(ctk.CTk):
             self._vd_panel.pack(
                 fill="x", padx=14, pady=(0, 8), after=self._mode_selector
             )
-            self._screen_off_cb.configure(
-                state="disabled", text="스마트폰 화면 끄기 (-S · 미러링 전용)"
-            )
             self._keep_app_cb.configure(state="normal")
         else:
             self._vd_panel.pack_forget()
-            self._screen_off_cb.configure(
-                state="normal", text="스마트폰 화면 끄기 (-S)"
-            )
             self._keep_app_cb.configure(state="disabled")
 
     def _on_mode_changed(self, _value: str) -> None:

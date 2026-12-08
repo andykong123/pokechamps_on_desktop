@@ -134,12 +134,14 @@ def build_scrcpy_args(
     args.append(f"--max-fps={preset.max_fps}")
     args.append(f"--video-bit-rate={preset.video_bit_rate}")
 
-    # In virtual display mode, keep the physical phone screen usable.
-    if not is_virtual and options.turn_screen_off:
+    # Turns off the physical display panel without triggering Android lockscreen.
+    if options.turn_screen_off:
         args.append("--turn-screen-off")
 
+    # --stay-awake works when plugged in; --screen-off-timeout also protects wireless sessions.
     if options.stay_awake:
         args.append("--stay-awake")
+        args.append("--screen-off-timeout=3600")
 
     if not options.enable_audio:
         args.append("--no-audio")
