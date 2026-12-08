@@ -346,12 +346,60 @@ def make_tool_window(hwnd: int) -> None:
         pass
 
 
+def _configure_user32_win_api() -> object:
+    user32 = ctypes.windll.user32
+    hwnd_t = ctypes.wintypes.HWND
+    user32.IsWindow.argtypes = [hwnd_t]
+    user32.IsWindow.restype = ctypes.wintypes.BOOL
+    user32.GetParent.argtypes = [hwnd_t]
+    user32.GetParent.restype = hwnd_t
+    user32.SetParent.argtypes = [hwnd_t, hwnd_t]
+    user32.SetParent.restype = hwnd_t
+    user32.GetWindowLongW.argtypes = [hwnd_t, ctypes.c_int]
+    user32.GetWindowLongW.restype = ctypes.c_long
+    user32.SetWindowLongW.argtypes = [hwnd_t, ctypes.c_int, ctypes.c_long]
+    user32.SetWindowLongW.restype = ctypes.c_long
+    user32.GetClientRect.argtypes = [hwnd_t, ctypes.POINTER(ctypes.wintypes.RECT)]
+    user32.GetClientRect.restype = ctypes.wintypes.BOOL
+    user32.MoveWindow.argtypes = [
+        hwnd_t,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.wintypes.BOOL,
+    ]
+    user32.MoveWindow.restype = ctypes.wintypes.BOOL
+    user32.SetWindowPos.argtypes = [
+        hwnd_t,
+        hwnd_t,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.wintypes.UINT,
+    ]
+    user32.SetWindowPos.restype = ctypes.wintypes.BOOL
+    return user32
+
+
+def is_child_of(child_hwnd: int, parent_hwnd: int) -> bool:
+    """Return True if child_hwnd is currently parented directly inside parent_hwnd."""
+    if sys.platform != "win32" or not child_hwnd or not parent_hwnd:
+        return False
+    try:
+        user32 = _configure_user32_win_api()
+        return int(user32.GetParent(child_hwnd) or 0) == int(parent_hwnd)
+    except OSError:
+        return False
+
+
 def resize_child_to_parent(child_hwnd: int, parent_hwnd: int) -> None:
     """Resize an embedded child HWND to fill its parent's exact physical client rect."""
     if sys.platform != "win32" or not child_hwnd or not parent_hwnd:
         return
     try:
-        user32 = ctypes.windll.user32
+        user32 = _configure_user32_win_api()
         if not user32.IsWindow(child_hwnd) or not user32.IsWindow(parent_hwnd):
             return
         rect = ctypes.wintypes.RECT()
@@ -369,7 +417,7 @@ def embed_child_window(child_hwnd: int, parent_hwnd: int) -> bool:
     if sys.platform != "win32" or not child_hwnd or not parent_hwnd:
         return False
     try:
-        user32 = ctypes.windll.user32
+        user32 = _configure_user32_win_api()
         if not user32.IsWindow(child_hwnd) or not user32.IsWindow(parent_hwnd):
             return False
         style = int(user32.GetWindowLongW(child_hwnd, GWL_STYLE))
@@ -384,17 +432,22 @@ def embed_child_window(child_hwnd: int, parent_hwnd: int) -> bool:
         new_style = (style & ~strip_mask) | WS_CHILD | WS_VISIBLE
         user32.SetWindowLongW(child_hwnd, GWL_STYLE, new_style)
         user32.SetParent(child_hwnd, parent_hwnd)
+
+        rect = ctypes.wintypes.RECT()
+        user32.GetClientRect(parent_hwnd, ctypes.byref(rect))
+        width = max(1, rect.right - rect.left)
+        height = max(1, rect.bottom - rect.top)
+
         user32.SetWindowPos(
             child_hwnd,
             0,
             0,
             0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
-        resize_child_to_parent(child_hwnd, parent_hwnd)
-        return True
+        return int(user32.GetParent(child_hwnd) or 0) == int(parent_hwnd)
     except OSError:
         return False
 

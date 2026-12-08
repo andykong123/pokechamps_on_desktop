@@ -162,6 +162,7 @@ def build_scrcpy_args(
 
     title = (options.window_title or DEFAULT_WINDOW_TITLE).strip()
     args.append(f"--window-title={title}")
+    args.append("--window-borderless")
 
     if options.window_x is not None:
         args.append(f"--window-x={int(options.window_x)}")

@@ -27,6 +27,7 @@ from app.win32_helper import (
     embed_child_window,
     find_window_by_title,
     get_window_rect,
+    is_child_of,
     resize_child_to_parent,
     send_scrcpy_screen_toggle,
 )
@@ -184,31 +185,40 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         if self._closed:
             return
 
-        if not self._scrcpy_embedded:
-            hwnd = find_window_by_title(self._scrcpy_title)
+        game_parent = self._game_host.winfo_id()
+        calc_parent = self._calc_host.winfo_id()
+
+        if not self._scrcpy_hwnd or not is_child_of(self._scrcpy_hwnd, game_parent):
+            hwnd = self._scrcpy_hwnd or find_window_by_title(self._scrcpy_title)
+            if not hwnd:
+                hwnd = find_window_by_title(self._scrcpy_title)
             if hwnd:
                 self._scrcpy_hwnd = hwnd
-                if embed_child_window(hwnd, self._game_host.winfo_id()):
-                    self._scrcpy_embedded = True
-                    self._status_label.configure(
-                        text="연결됨 · 일체형 창 모드", text_color="#34D399"
-                    )
-                    if self._on_log:
-                        self._on_log("[통합창] scrcpy 게임 화면을 단일 창에 통합했습니다.")
+                if embed_child_window(hwnd, game_parent):
+                    if not self._scrcpy_embedded:
+                        self._scrcpy_embedded = True
+                        self._status_label.configure(
+                            text="연결됨 · 일체형 창 모드", text_color="#34D399"
+                        )
+                        if self._on_log:
+                            self._on_log("[통합창] scrcpy 게임 화면을 단일 창에 통합했습니다.")
 
-        if self._calc_visible and not self._calc_embedded:
-            c_hwnd = find_window_by_title(CALC_WINDOW_TITLE)
+        if self._calc_visible and (
+            not self._calc_hwnd or not is_child_of(self._calc_hwnd, calc_parent)
+        ):
+            c_hwnd = self._calc_hwnd or find_window_by_title(CALC_WINDOW_TITLE)
             if c_hwnd:
                 self._calc_hwnd = c_hwnd
-                if embed_child_window(c_hwnd, self._calc_host.winfo_id()):
-                    self._calc_embedded = True
-                    if self._on_log:
-                        self._on_log("[통합창] 데미지 계산기를 우측 패널에 완전 밀착 통합했습니다.")
+                if embed_child_window(c_hwnd, calc_parent):
+                    if not self._calc_embedded:
+                        self._calc_embedded = True
+                        if self._on_log:
+                            self._on_log("[통합창] 데미지 계산기를 우측 패널에 완전 밀착 통합했습니다.")
 
-        if self._scrcpy_embedded and self._scrcpy_hwnd:
-            resize_child_to_parent(self._scrcpy_hwnd, self._game_host.winfo_id())
-        if self._calc_embedded and self._calc_visible and self._calc_hwnd:
-            resize_child_to_parent(self._calc_hwnd, self._calc_host.winfo_id())
+        if self._scrcpy_hwnd and is_child_of(self._scrcpy_hwnd, game_parent):
+            resize_child_to_parent(self._scrcpy_hwnd, game_parent)
+        if self._calc_visible and self._calc_hwnd and is_child_of(self._calc_hwnd, calc_parent):
+            resize_child_to_parent(self._calc_hwnd, calc_parent)
 
         self.after(EMBED_POLL_MS, self._embed_poll_loop)
 

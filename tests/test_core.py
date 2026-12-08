@@ -155,6 +155,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "--screen-off-timeout=3600",
                 "--always-on-top",
                 "--window-title=Pokemon Champions PC",
+                "--window-borderless",
                 "--window-x=50",
                 "--window-y=60",
                 "--window-width=1440",
