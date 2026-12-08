@@ -11,6 +11,7 @@ from app.win32_helper import (
     find_window_by_title,
     get_foreground_hwnd,
     get_window_rect,
+    move_window_physical,
     send_scrcpy_screen_toggle,
 )
 
@@ -98,25 +99,32 @@ class ScrcpyToolbar(ctk.CTkToplevel):
                 self.withdraw()
                 self._visible = False
         else:
+            if not self._visible:
+                self.deiconify()
+                self.update_idletasks()
+                self._visible = True
+
+            self_hwnd = self.winfo_id()
+            tb_rect = get_window_rect(self_hwnd, visible_frame=False)
+            tb_w = tb_rect[2] if tb_rect else self.winfo_width()
+            tb_h = tb_rect[3] if tb_rect else self.winfo_height()
+
             left, top, width, _height = rect
-            if top >= TOOLBAR_HEIGHT + 6:
-                x = left + max(0, width - TOOLBAR_WIDTH - 8)
-                y = top - TOOLBAR_HEIGHT - 4
+            if top >= tb_h + 6:
+                # Flush with exact visible right border, 4px above visible top border
+                x = left + max(0, width - tb_w)
+                y = top - tb_h - 4
             else:
-                # Near top of screen: dock beside title bar window controls
-                x = left + max(8, width - TOOLBAR_WIDTH - 148)
+                # Near top of screen: dock inside title bar to the left of - □ ×
+                controls_margin = max(140, int(tb_h * 4.5))
+                x = left + max(8, width - tb_w - controls_margin)
                 y = max(0, top + 2)
 
             if self._last_pos != (x, y):
-                self.geometry(f"{TOOLBAR_WIDTH}x{TOOLBAR_HEIGHT}+{x}+{y}")
+                move_window_physical(self_hwnd, x, y)
                 self._last_pos = (x, y)
 
-            if not self._visible:
-                self.deiconify()
-                self._visible = True
-
             fg = get_foreground_hwnd()
-            self_hwnd = self.winfo_id()
             should_topmost = self._always_on_top or fg in (hwnd, self_hwnd)
             self.attributes("-topmost", should_topmost)
 

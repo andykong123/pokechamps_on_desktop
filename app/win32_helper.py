@@ -15,6 +15,10 @@ INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
 MAPVK_VK_TO_VSC = 0
 SW_RESTORE = 9
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+SWP_NOSIZE = 0x0001
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
 
 ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
 
@@ -74,8 +78,8 @@ def find_window_by_title(window_title: str) -> int:
         return 0
 
 
-def get_window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
-    """Return (x, y, width, height) for a visible, non-minimized window."""
+def get_window_rect(hwnd: int, *, visible_frame: bool = True) -> tuple[int, int, int, int] | None:
+    """Return (x, y, width, height) in physical pixels for a visible, non-minimized window."""
     if sys.platform != "win32" or not hwnd:
         return None
     try:
@@ -85,15 +89,46 @@ def get_window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
         if user32.IsIconic(hwnd):
             return None
         rect = ctypes.wintypes.RECT()
-        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-            return None
+        got_rect = False
+        if visible_frame:
+            try:
+                hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                    ctypes.wintypes.HWND(hwnd),
+                    ctypes.wintypes.DWORD(DWMWA_EXTENDED_FRAME_BOUNDS),
+                    ctypes.byref(rect),
+                    ctypes.sizeof(rect),
+                )
+                got_rect = hr == 0
+            except OSError:
+                got_rect = False
+        if not got_rect:
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return None
         width = rect.right - rect.left
         height = rect.bottom - rect.top
-        if rect.left <= -30000 or rect.top <= -30000 or width < 160 or height < 160:
+        if rect.left <= -30000 or rect.top <= -30000 or width < 40 or height < 16:
             return None
         return (int(rect.left), int(rect.top), int(width), int(height))
     except OSError:
         return None
+
+
+def move_window_physical(hwnd: int, x: int, y: int) -> None:
+    """Move a window using exact physical screen pixel coordinates (DPI-safe)."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        ctypes.windll.user32.SetWindowPos(
+            hwnd,
+            0,
+            int(x),
+            int(y),
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    except OSError:
+        pass
 
 
 def get_foreground_hwnd() -> int:
