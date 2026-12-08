@@ -179,5 +179,14 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
         self.assertNotIn("--stay-awake", cmd)
 
 
+class TestWin32Helper(unittest.TestCase):
+    def test_input_struct_size_matches_win32_abi(self) -> None:
+        import ctypes
+        from app.win32_helper import INPUT
+
+        expected = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+        self.assertEqual(ctypes.sizeof(INPUT), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
