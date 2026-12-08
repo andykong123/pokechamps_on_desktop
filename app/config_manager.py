@@ -10,6 +10,7 @@ from typing import Any
 from app.ocr_scanner import DEFAULT_OPPONENT_ROI, DEFAULT_PLAYER_ROI
 from app.paths import get_config_path
 from app.presets import (
+    DEFAULT_APP_PACKAGE,
     DEFAULT_PRESET_KEY,
     DEFAULT_VIRTUAL_DISPLAY_KEY,
     DEFAULT_WINDOW_TITLE,
@@ -26,7 +27,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "preset": DEFAULT_PRESET_KEY,
         "display_mode": DISPLAY_MODE_VIRTUAL,
         "virtual_display_size": DEFAULT_VIRTUAL_DISPLAY_KEY,
-        "target_app_package": "",
+        "target_app_package": DEFAULT_APP_PACKAGE,
         "keep_app_on_close": True,
         "korean_keyboard_uhid": True,
         "auto_open_calc": True,
@@ -123,7 +124,7 @@ class ConfigManager:
             virtual_display_size=str(
                 opts.get("virtual_display_size", DEFAULT_VIRTUAL_DISPLAY_KEY)
             ),
-            target_app_package=str(opts.get("target_app_package", "")),
+            target_app_package=str(opts.get("target_app_package", DEFAULT_APP_PACKAGE)),
             keep_app_on_close=bool(opts.get("keep_app_on_close", True)),
             korean_keyboard_uhid=bool(opts.get("korean_keyboard_uhid", True)),
             auto_open_calc=bool(opts.get("auto_open_calc", True)),

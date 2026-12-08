@@ -26,8 +26,8 @@ class TestConfigManager(unittest.TestCase):
             opts = mgr.get_launch_options()
             self.assertEqual(opts.preset, "high_60")
             self.assertEqual(opts.display_mode, DISPLAY_MODE_VIRTUAL)
-            self.assertEqual(opts.virtual_display_size, "fhd_landscape")
-            self.assertEqual(opts.target_app_package, "")
+            self.assertEqual(opts.virtual_display_size, "device_default")
+            self.assertEqual(opts.target_app_package, "jp.pokemon.pokemonchampions")
             self.assertTrue(opts.keep_app_on_close)
             self.assertTrue(opts.turn_screen_off)
             self.assertTrue(opts.stay_awake)
@@ -119,10 +119,13 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
         self.assertIn("--stay-awake", cmd)
         self.assertIn("--screen-off-timeout=3600", cmd)
 
-    def test_mirror_mode_high_120_with_all_flags(self) -> None:
+    def test_high_120_with_all_flags(self) -> None:
         opts = LaunchOptions(
             preset="high_120",
-            display_mode=DISPLAY_MODE_MIRROR,
+            display_mode=DISPLAY_MODE_VIRTUAL,
+            virtual_display_size="device_default",
+            target_app_package="jp.pokemon.pokemonchampions",
+            keep_app_on_close=True,
             turn_screen_off=True,
             stay_awake=True,
             enable_audio=True,
@@ -140,6 +143,9 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "bin\\scrcpy.exe",
                 "-s",
                 "R3CT80ABCDE",
+                "--new-display",
+                "--no-vd-destroy-content",
+                "--start-app=jp.pokemon.pokemonchampions",
                 "--max-fps=120",
                 "--video-bit-rate=20M",
                 "--mouse-bind=----:bhsn",

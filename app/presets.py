@@ -72,7 +72,8 @@ DISPLAY_MODE_VIRTUAL = "virtual_display"
 DISPLAY_MODE_MIRROR = "mirror"
 
 DEFAULT_PRESET_KEY = "high_60"
-DEFAULT_VIRTUAL_DISPLAY_KEY = "fhd_landscape"
+DEFAULT_VIRTUAL_DISPLAY_KEY = "device_default"
+DEFAULT_APP_PACKAGE = "jp.pokemon.pokemonchampions"
 DEFAULT_WINDOW_TITLE = "Pokemon Champions PC"
 
 
@@ -81,7 +82,7 @@ class LaunchOptions:
     preset: str = DEFAULT_PRESET_KEY
     display_mode: str = DISPLAY_MODE_VIRTUAL
     virtual_display_size: str = DEFAULT_VIRTUAL_DISPLAY_KEY
-    target_app_package: str = ""
+    target_app_package: str = DEFAULT_APP_PACKAGE
     keep_app_on_close: bool = True
     korean_keyboard_uhid: bool = True
     auto_open_calc: bool = True
@@ -116,23 +117,22 @@ def build_scrcpy_args(
     elif serial:
         args.extend(["-s", serial])
 
-    is_virtual = options.display_mode == DISPLAY_MODE_VIRTUAL
-    if is_virtual:
-        vd_preset = VIRTUAL_DISPLAY_PRESETS.get(
-            options.virtual_display_size,
-            VIRTUAL_DISPLAY_PRESETS[DEFAULT_VIRTUAL_DISPLAY_KEY],
-        )
-        if vd_preset.spec:
-            args.append(f"--new-display={vd_preset.spec}")
-        else:
-            args.append("--new-display")
+    # Always launch in independent virtual display mode (--new-display)
+    vd_preset = VIRTUAL_DISPLAY_PRESETS.get(
+        options.virtual_display_size,
+        VIRTUAL_DISPLAY_PRESETS[DEFAULT_VIRTUAL_DISPLAY_KEY],
+    )
+    if vd_preset.spec:
+        args.append(f"--new-display={vd_preset.spec}")
+    else:
+        args.append("--new-display")
 
-        if options.keep_app_on_close:
-            args.append("--no-vd-destroy-content")
+    if options.keep_app_on_close:
+        args.append("--no-vd-destroy-content")
 
-        pkg = options.target_app_package.strip()
-        if pkg:
-            args.append(f"--start-app={pkg}")
+    pkg = options.target_app_package.strip()
+    if pkg:
+        args.append(f"--start-app={pkg}")
 
     args.append(f"--max-fps={preset.max_fps}")
     args.append(f"--video-bit-rate={preset.video_bit_rate}")

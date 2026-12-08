@@ -12,16 +12,17 @@ from app.config_manager import ConfigManager
 from app.device_manager import AndroidDevice, DeviceManager, InstalledApp
 from app.paths import check_required_binaries, get_bin_dir
 from app.presets import (
+    DEFAULT_APP_PACKAGE,
     DEFAULT_PRESET_KEY,
     DEFAULT_VIRTUAL_DISPLAY_KEY,
     DEFAULT_WINDOW_TITLE,
-    DISPLAY_MODE_MIRROR,
     DISPLAY_MODE_VIRTUAL,
     PRESETS,
     VIRTUAL_DISPLAY_PRESETS,
     LaunchOptions,
 )
 from app.ui.app_picker import AppPickerDialog
+from app.ui.connection_guide import ConnectionGuideDialog
 from app.ui.log_console import LogConsole
 from app.ui.unified_game_window import UnifiedGameWindow
 
@@ -38,12 +39,9 @@ ACCENT_RED = "#DC2626"
 ACCENT_RED_HOVER = "#B91C1C"
 ACCENT_AMBER = "#D97706"
 
-MODE_LABEL_VIRTUAL = "독립 앱 실행 (--new-display)"
-MODE_LABEL_MIRROR = "일반 화면 미러링"
-
 BASE_WINDOW_WIDTH = 680
 COMPACT_WINDOW_HEIGHT = 760
-EXPANDED_WINDOW_HEIGHT = 930
+EXPANDED_WINDOW_HEIGHT = 940
 POLL_INTERVAL_MS = 3000
 
 
@@ -83,6 +81,7 @@ class LauncherApp(ctk.CTk):
         self._build_ui()
         self._load_saved_state()
         self._refresh_binary_status()
+        self._fit_window_height()
         self._schedule_log("[시작] 로컬 전용 모드 활성화 (외부 네트워크 전송 없음)")
         self._trigger_device_poll(manual=True)
         self.after(POLL_INTERVAL_MS, self._poll_loop)
@@ -124,8 +123,24 @@ class LauncherApp(ctk.CTk):
             anchor="w",
         ).pack(anchor="w")
 
+        right_col = ctk.CTkFrame(header, fg_color="transparent")
+        right_col.pack(side="right", anchor="center")
+
+        ctk.CTkButton(
+            right_col,
+            text="? 연결 방법 안내",
+            width=116,
+            height=28,
+            corner_radius=8,
+            fg_color="#1D4ED8",
+            hover_color="#1E40AF",
+            text_color="#FFFFFF",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            command=self._open_connection_guide,
+        ).pack(side="left", padx=(0, 8))
+
         self._bin_badge = ctk.CTkLabel(
-            header,
+            right_col,
             text="bin/ 확인 중...",
             font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
             fg_color="#1E293B",
@@ -134,7 +149,7 @@ class LauncherApp(ctk.CTk):
             padx=10,
             pady=4,
         )
-        self._bin_badge.pack(side="right", anchor="center")
+        self._bin_badge.pack(side="left")
 
     def _build_binary_warning_banner(self) -> None:
         self._bin_warning = ctk.CTkFrame(
@@ -280,7 +295,7 @@ class LauncherApp(ctk.CTk):
 
         self._tcpip_btn = ctk.CTkButton(
             conn_row,
-            text="원클릭 --tcpip",
+            text="USB→무선 전환",
             width=116,
             height=30,
             fg_color="#0F766E",
@@ -291,25 +306,9 @@ class LauncherApp(ctk.CTk):
         self._tcpip_btn.pack(side="right")
 
     def _build_options_section(self) -> None:
-        card = self._make_card("3. 포켓몬 챔피언스 최적화 실행 옵션")
+        card = self._make_card("3. 포켓몬 챔피언스 최적화 실행 옵션 (독립 실행 모드)")
 
-        # Display mode switcher
-        self._mode_var = ctk.StringVar(value=MODE_LABEL_VIRTUAL)
-        self._mode_selector = ctk.CTkSegmentedButton(
-            card,
-            values=[MODE_LABEL_VIRTUAL, MODE_LABEL_MIRROR],
-            variable=self._mode_var,
-            selected_color=ACCENT_BLUE,
-            selected_hover_color=ACCENT_BLUE_HOVER,
-            unselected_color="#1E293B",
-            unselected_hover_color="#334155",
-            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
-            height=32,
-            command=self._on_mode_changed,
-        )
-        self._mode_selector.pack(fill="x", padx=14, pady=(0, 8))
-
-        # Virtual display sub-panel (Phone Link style independent app execution)
+        # Virtual display sub-panel (always independent app execution)
         self._vd_panel = ctk.CTkFrame(
             card,
             fg_color="#0F172A",
@@ -581,20 +580,14 @@ class LauncherApp(ctk.CTk):
             self._connect_ip_entry.insert(0, self.config_mgr.last_connect_ip_port)
 
         opts = self.config_mgr.get_launch_options()
-        mode_label = (
-            MODE_LABEL_VIRTUAL
-            if opts.display_mode == DISPLAY_MODE_VIRTUAL
-            else MODE_LABEL_MIRROR
-        )
-        self._mode_var.set(mode_label)
 
         vd_label = self._vd_key_to_label.get(
             opts.virtual_display_size,
             VIRTUAL_DISPLAY_PRESETS[DEFAULT_VIRTUAL_DISPLAY_KEY].label,
         )
         self._vd_size_var.set(vd_label)
-        if opts.target_app_package:
-            self._app_pkg_entry.insert(0, opts.target_app_package)
+        pkg = opts.target_app_package or DEFAULT_APP_PACKAGE
+        self._app_pkg_entry.insert(0, pkg)
         self._keep_app_var.set(opts.keep_app_on_close)
         self._korean_uhid_var.set(opts.korean_keyboard_uhid)
         self._auto_open_calc_var.set(opts.auto_open_calc)
@@ -609,7 +602,6 @@ class LauncherApp(ctk.CTk):
         self._audio_var.set(opts.enable_audio)
         self._always_on_top_var.set(opts.always_on_top)
 
-        self._apply_mode_ui_state()
         self._update_geometry_label()
 
     def _collect_launch_options(self) -> LaunchOptions:
@@ -620,16 +612,11 @@ class LauncherApp(ctk.CTk):
         vd_key = self._vd_label_to_key.get(
             self._vd_size_var.get(), DEFAULT_VIRTUAL_DISPLAY_KEY
         )
-        display_mode = (
-            DISPLAY_MODE_VIRTUAL
-            if self._mode_var.get() == MODE_LABEL_VIRTUAL
-            else DISPLAY_MODE_MIRROR
-        )
         return LaunchOptions(
             preset=preset_key,
-            display_mode=display_mode,
+            display_mode=DISPLAY_MODE_VIRTUAL,
             virtual_display_size=vd_key,
-            target_app_package=self._app_pkg_entry.get().strip(),
+            target_app_package=self._app_pkg_entry.get().strip() or DEFAULT_APP_PACKAGE,
             keep_app_on_close=self._keep_app_var.get(),
             korean_keyboard_uhid=self._korean_uhid_var.get(),
             auto_open_calc=self._auto_open_calc_var.get(),
@@ -645,20 +632,22 @@ class LauncherApp(ctk.CTk):
             window_height=saved.window_height,
         )
 
-    def _apply_mode_ui_state(self) -> None:
-        is_virtual = self._mode_var.get() == MODE_LABEL_VIRTUAL
-        if is_virtual:
-            self._vd_panel.pack(
-                fill="x", padx=14, pady=(0, 8), after=self._mode_selector
-            )
-            self._keep_app_cb.configure(state="normal")
-        else:
-            self._vd_panel.pack_forget()
-            self._keep_app_cb.configure(state="disabled")
+    def _fit_window_height(self) -> None:
+        """Ensure the launch button and log console are fully visible on any DPI."""
+        self.update_idletasks()
+        scaling = self._get_window_scaling()
+        req_h_logical = int(round(self.winfo_reqheight() / max(scaling, 0.5))) + 14
+        min_h = max(COMPACT_WINDOW_HEIGHT, req_h_logical)
+        target_h = (
+            max(EXPANDED_WINDOW_HEIGHT, req_h_logical)
+            if self._console.expanded
+            else min_h
+        )
+        self.minsize(BASE_WINDOW_WIDTH, min(min_h, 820))
+        self.geometry(f"{BASE_WINDOW_WIDTH}x{target_h}")
 
-    def _on_mode_changed(self, _value: str) -> None:
-        self._apply_mode_ui_state()
-        self._on_option_changed()
+    def _open_connection_guide(self) -> None:
+        ConnectionGuideDialog(self)
 
     def _on_option_changed(self, *_args: object) -> None:
         self.config_mgr.update_launch_options(self._collect_launch_options())
@@ -969,9 +958,7 @@ class LauncherApp(ctk.CTk):
 
     def _on_console_toggled(self, expanded: bool) -> None:
         self.config_mgr.console_expanded = expanded
-        current_width = max(self.winfo_width(), BASE_WINDOW_WIDTH)
-        target_height = EXPANDED_WINDOW_HEIGHT if expanded else COMPACT_WINDOW_HEIGHT
-        self.geometry(f"{current_width}x{target_height}")
+        self._fit_window_height()
 
     def _on_close(self) -> None:
         self._closing = True
