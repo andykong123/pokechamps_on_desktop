@@ -14,6 +14,13 @@ class QualityPreset:
     description: str
 
 
+@dataclass(frozen=True)
+class VirtualDisplayPreset:
+    key: str
+    label: str
+    spec: str  # Empty string means bare --new-display (device default)
+
+
 PRESETS: dict[str, QualityPreset] = {
     "high_60": QualityPreset(
         key="high_60",
@@ -38,13 +45,44 @@ PRESETS: dict[str, QualityPreset] = {
     ),
 }
 
+VIRTUAL_DISPLAY_PRESETS: dict[str, VirtualDisplayPreset] = {
+    "fhd_landscape": VirtualDisplayPreset(
+        key="fhd_landscape",
+        label="1920x1080 (FHD 가로)",
+        spec="1920x1080",
+    ),
+    "hd_plus_landscape": VirtualDisplayPreset(
+        key="hd_plus_landscape",
+        label="1600x900 (가로)",
+        spec="1600x900",
+    ),
+    "hd_landscape": VirtualDisplayPreset(
+        key="hd_landscape",
+        label="1280x720 (HD 가로)",
+        spec="1280x720",
+    ),
+    "device_default": VirtualDisplayPreset(
+        key="device_default",
+        label="기기 기본 해상도",
+        spec="",
+    ),
+}
+
+DISPLAY_MODE_VIRTUAL = "virtual_display"
+DISPLAY_MODE_MIRROR = "mirror"
+
 DEFAULT_PRESET_KEY = "high_60"
+DEFAULT_VIRTUAL_DISPLAY_KEY = "fhd_landscape"
 DEFAULT_WINDOW_TITLE = "Pokemon Champions PC"
 
 
 @dataclass
 class LaunchOptions:
     preset: str = DEFAULT_PRESET_KEY
+    display_mode: str = DISPLAY_MODE_VIRTUAL
+    virtual_display_size: str = DEFAULT_VIRTUAL_DISPLAY_KEY
+    target_app_package: str = ""
+    keep_app_on_close: bool = True
     turn_screen_off: bool = True
     stay_awake: bool = True
     enable_audio: bool = True
@@ -75,10 +113,29 @@ def build_scrcpy_args(
     elif serial:
         args.extend(["-s", serial])
 
+    is_virtual = options.display_mode == DISPLAY_MODE_VIRTUAL
+    if is_virtual:
+        vd_preset = VIRTUAL_DISPLAY_PRESETS.get(
+            options.virtual_display_size,
+            VIRTUAL_DISPLAY_PRESETS[DEFAULT_VIRTUAL_DISPLAY_KEY],
+        )
+        if vd_preset.spec:
+            args.append(f"--new-display={vd_preset.spec}")
+        else:
+            args.append("--new-display")
+
+        if options.keep_app_on_close:
+            args.append("--no-vd-destroy-content")
+
+        pkg = options.target_app_package.strip()
+        if pkg:
+            args.append(f"--start-app={pkg}")
+
     args.append(f"--max-fps={preset.max_fps}")
     args.append(f"--video-bit-rate={preset.video_bit_rate}")
 
-    if options.turn_screen_off:
+    # In virtual display mode, keep the physical phone screen usable.
+    if not is_virtual and options.turn_screen_off:
         args.append("--turn-screen-off")
 
     if options.stay_awake:

@@ -21,6 +21,46 @@ StateCallback = Callable[[bool], None]
 GeometryCallback = Callable[[int, int, int, int], None]
 
 _WIRELESS_SERIAL_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}:\d+$")
+_APP_LINE_RE = re.compile(r"^\s*([*-])\s+(.+?)\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\s*$")
+_POKEMON_KEYWORDS = ("pokemon", "pokémon", "포켓몬", "champions", "챔피언")
+
+
+@dataclass(frozen=True)
+class InstalledApp:
+    name: str
+    package: str
+    is_system: bool
+
+    @property
+    def display_label(self) -> str:
+        prefix = "[시스템] " if self.is_system else ""
+        return f"{prefix}{self.name}  ({self.package})"
+
+
+def parse_scrcpy_list_apps_output(output: str) -> list[InstalledApp]:
+    """Parse `scrcpy --list-apps` stdout into InstalledApp entries."""
+    apps: list[InstalledApp] = []
+    for raw_line in output.splitlines():
+        match = _APP_LINE_RE.match(raw_line)
+        if not match:
+            continue
+        marker, name, package = match.groups()
+        apps.append(
+            InstalledApp(
+                name=name.strip(),
+                package=package.strip(),
+                is_system=(marker == "*"),
+            )
+        )
+
+    def _sort_key(item: InstalledApp) -> tuple[int, int, str]:
+        haystack = f"{item.name} {item.package}".lower()
+        is_poke = 0 if any(k in haystack for k in _POKEMON_KEYWORDS) else 1
+        sys_rank = 1 if item.is_system else 0
+        return (is_poke, sys_rank, item.name.lower())
+
+    apps.sort(key=_sort_key)
+    return apps
 
 
 @dataclass(frozen=True)
@@ -221,6 +261,51 @@ class DeviceManager:
         """Disconnect a wireless ADB target."""
         rc, output = self.run_adb(["disconnect", target.strip()], log_command=True, timeout=10)
         return (rc == 0, output)
+
+    def list_installed_apps(
+        self, serial: str | None = None
+    ) -> tuple[bool, list[InstalledApp], str]:
+        """Query installed Android apps via `scrcpy --list-apps`."""
+        if not self.scrcpy_path.exists():
+            msg = f"[오류] scrcpy.exe를 찾을 수 없습니다: {self.scrcpy_path}"
+            self._log(msg)
+            return (False, [], msg)
+
+        cmd: list[str] = [str(self.scrcpy_path)]
+        if serial:
+            cmd.extend(["-s", serial])
+        cmd.append("--list-apps")
+        self._log(f"$ {self._format_cmd(cmd)}")
+
+        try:
+            completed = subprocess.run(
+                cmd,
+                cwd=str(self.scrcpy_path.parent),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                creationflags=_subprocess_creation_flags(),
+            )
+            output = (completed.stdout or "").strip()
+            apps = parse_scrcpy_list_apps_output(output)
+            if apps:
+                self._log(f"  [완료] 설치된 앱 {len(apps)}개를 불러왔습니다.")
+                return (True, apps, f"{len(apps)}개 앱 로드 완료")
+            if output:
+                for line in output.splitlines()[-6:]:
+                    self._log(f"  {line}")
+            return (False, [], output or "앱 목록을 불러오지 못했습니다.")
+        except subprocess.TimeoutExpired:
+            msg = "[오류] 앱 목록 조회 시간 초과 (30초)"
+            self._log(msg)
+            return (False, [], msg)
+        except OSError as exc:
+            msg = f"[오류] scrcpy --list-apps 실행 실패: {exc}"
+            self._log(msg)
+            return (False, [], msg)
 
     def launch_scrcpy(
         self,

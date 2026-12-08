@@ -9,14 +9,19 @@ import threading
 import customtkinter as ctk
 
 from app.config_manager import ConfigManager
-from app.device_manager import AndroidDevice, DeviceManager
+from app.device_manager import AndroidDevice, DeviceManager, InstalledApp
 from app.paths import check_required_binaries, get_bin_dir
 from app.presets import (
     DEFAULT_PRESET_KEY,
+    DEFAULT_VIRTUAL_DISPLAY_KEY,
     DEFAULT_WINDOW_TITLE,
+    DISPLAY_MODE_MIRROR,
+    DISPLAY_MODE_VIRTUAL,
     PRESETS,
+    VIRTUAL_DISPLAY_PRESETS,
     LaunchOptions,
 )
+from app.ui.app_picker import AppPickerDialog
 from app.ui.log_console import LogConsole
 
 BG_COLOR = "#0B1120"
@@ -32,9 +37,12 @@ ACCENT_RED = "#DC2626"
 ACCENT_RED_HOVER = "#B91C1C"
 ACCENT_AMBER = "#D97706"
 
-BASE_WINDOW_WIDTH = 660
-COMPACT_WINDOW_HEIGHT = 635
-EXPANDED_WINDOW_HEIGHT = 825
+MODE_LABEL_VIRTUAL = "독립 앱 실행 (--new-display)"
+MODE_LABEL_MIRROR = "일반 화면 미러링"
+
+BASE_WINDOW_WIDTH = 680
+COMPACT_WINDOW_HEIGHT = 760
+EXPANDED_WINDOW_HEIGHT = 930
 POLL_INTERVAL_MS = 3000
 
 
@@ -60,7 +68,7 @@ class LauncherApp(ctk.CTk):
 
         self.title("Pokémon Champions PC Launcher")
         self.configure(fg_color=BG_COLOR)
-        self.minsize(BASE_WINDOW_WIDTH, COMPACT_WINDOW_HEIGHT)
+        self.minsize(BASE_WINDOW_WIDTH, 680)
 
         initial_height = (
             EXPANDED_WINDOW_HEIGHT
@@ -81,7 +89,7 @@ class LauncherApp(ctk.CTk):
 
     def _build_ui(self) -> None:
         self._root_container = ctk.CTkFrame(self, fg_color="transparent")
-        self._root_container.pack(fill="both", expand=True, padx=18, pady=16)
+        self._root_container.pack(fill="both", expand=True, padx=18, pady=14)
 
         self._build_header()
         self._build_binary_warning_banner()
@@ -93,7 +101,7 @@ class LauncherApp(ctk.CTk):
 
     def _build_header(self) -> None:
         header = ctk.CTkFrame(self._root_container, fg_color="transparent")
-        header.pack(fill="x", pady=(0, 10))
+        header.pack(fill="x", pady=(0, 8))
 
         title_col = ctk.CTkFrame(header, fg_color="transparent")
         title_col.pack(side="left", fill="x", expand=True)
@@ -108,7 +116,7 @@ class LauncherApp(ctk.CTk):
 
         ctk.CTkLabel(
             title_col,
-            text="로컬 adb / scrcpy 전용 경량 런처 · 외부 통신 없음",
+            text="로컬 adb / scrcpy 전용 경량 런처 · 가상 디스플레이 독립 실행 지원",
             font=ctk.CTkFont(family="Malgun Gothic", size=11),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -160,7 +168,7 @@ class LauncherApp(ctk.CTk):
         card = self._make_card("1. 연결된 안드로이드 기기")
 
         top_row = ctk.CTkFrame(card, fg_color="transparent")
-        top_row.pack(fill="x", padx=14, pady=(0, 8))
+        top_row.pack(fill="x", padx=14, pady=(0, 6))
 
         self._status_dot = ctk.CTkLabel(
             top_row,
@@ -194,17 +202,17 @@ class LauncherApp(ctk.CTk):
             dropdown_fg_color="#1E293B",
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Malgun Gothic", size=12),
-            height=34,
+            height=32,
             command=self._on_device_selected,
         )
-        self._device_menu.pack(fill="x", padx=14, pady=(0, 12))
+        self._device_menu.pack(fill="x", padx=14, pady=(0, 10))
 
     def _build_wireless_section(self) -> None:
         card = self._make_card("2. Android 11+ 무선 디버깅")
 
         # Row 1: Pairing (one-time)
         pair_row = ctk.CTkFrame(card, fg_color="transparent")
-        pair_row.pack(fill="x", padx=14, pady=(0, 8))
+        pair_row.pack(fill="x", padx=14, pady=(0, 6))
 
         self._pair_ip_entry = ctk.CTkEntry(
             pair_row,
@@ -213,7 +221,7 @@ class LauncherApp(ctk.CTk):
             border_color=BORDER_COLOR,
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Malgun Gothic", size=12),
-            height=32,
+            height=30,
         )
         self._pair_ip_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
@@ -225,7 +233,7 @@ class LauncherApp(ctk.CTk):
             border_color=BORDER_COLOR,
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Consolas", size=12),
-            height=32,
+            height=30,
         )
         self._pair_code_entry.pack(side="left", padx=(0, 6))
 
@@ -233,7 +241,7 @@ class LauncherApp(ctk.CTk):
             pair_row,
             text="페어링",
             width=84,
-            height=32,
+            height=30,
             fg_color="#334155",
             hover_color="#475569",
             font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
@@ -243,7 +251,7 @@ class LauncherApp(ctk.CTk):
 
         # Row 2: Connect + One-click tcpip
         conn_row = ctk.CTkFrame(card, fg_color="transparent")
-        conn_row.pack(fill="x", padx=14, pady=(0, 12))
+        conn_row.pack(fill="x", padx=14, pady=(0, 10))
 
         self._connect_ip_entry = ctk.CTkEntry(
             conn_row,
@@ -252,7 +260,7 @@ class LauncherApp(ctk.CTk):
             border_color=BORDER_COLOR,
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Malgun Gothic", size=12),
-            height=32,
+            height=30,
         )
         self._connect_ip_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
@@ -260,7 +268,7 @@ class LauncherApp(ctk.CTk):
             conn_row,
             text="무선 연결",
             width=88,
-            height=32,
+            height=30,
             fg_color=ACCENT_BLUE,
             hover_color=ACCENT_BLUE_HOVER,
             font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
@@ -272,7 +280,7 @@ class LauncherApp(ctk.CTk):
             conn_row,
             text="원클릭 --tcpip",
             width=116,
-            height=32,
+            height=30,
             fg_color="#0F766E",
             hover_color="#115E59",
             font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
@@ -283,9 +291,93 @@ class LauncherApp(ctk.CTk):
     def _build_options_section(self) -> None:
         card = self._make_card("3. 포켓몬 챔피언스 최적화 실행 옵션")
 
-        # Preset row
+        # Display mode switcher
+        self._mode_var = ctk.StringVar(value=MODE_LABEL_VIRTUAL)
+        self._mode_selector = ctk.CTkSegmentedButton(
+            card,
+            values=[MODE_LABEL_VIRTUAL, MODE_LABEL_MIRROR],
+            variable=self._mode_var,
+            selected_color=ACCENT_BLUE,
+            selected_hover_color=ACCENT_BLUE_HOVER,
+            unselected_color="#1E293B",
+            unselected_hover_color="#334155",
+            font=ctk.CTkFont(family="Malgun Gothic", size=12, weight="bold"),
+            height=32,
+            command=self._on_mode_changed,
+        )
+        self._mode_selector.pack(fill="x", padx=14, pady=(0, 8))
+
+        # Virtual display sub-panel (Phone Link style independent app execution)
+        self._vd_panel = ctk.CTkFrame(
+            card,
+            fg_color="#0F172A",
+            border_width=1,
+            border_color="#1E3A5F",
+            corner_radius=10,
+        )
+        self._vd_panel.pack(fill="x", padx=14, pady=(0, 8))
+
+        vd_res_row = ctk.CTkFrame(self._vd_panel, fg_color="transparent")
+        vd_res_row.pack(fill="x", padx=10, pady=(8, 6))
+
+        ctk.CTkLabel(
+            vd_res_row,
+            text="가상 화면 해상도",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            text_color="#93C5FD",
+        ).pack(side="left", padx=(0, 10))
+
+        self._vd_label_to_key = {p.label: p.key for p in VIRTUAL_DISPLAY_PRESETS.values()}
+        self._vd_key_to_label = {p.key: p.label for p in VIRTUAL_DISPLAY_PRESETS.values()}
+
+        self._vd_size_var = ctk.StringVar(
+            value=VIRTUAL_DISPLAY_PRESETS[DEFAULT_VIRTUAL_DISPLAY_KEY].label
+        )
+        self._vd_size_menu = ctk.CTkOptionMenu(
+            vd_res_row,
+            variable=self._vd_size_var,
+            values=list(self._vd_label_to_key.keys()),
+            fg_color="#1E293B",
+            button_color="#334155",
+            button_hover_color="#475569",
+            dropdown_fg_color="#1E293B",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Malgun Gothic", size=11),
+            height=28,
+            command=self._on_option_changed,
+        )
+        self._vd_size_menu.pack(side="left", fill="x", expand=True)
+
+        app_row = ctk.CTkFrame(self._vd_panel, fg_color="transparent")
+        app_row.pack(fill="x", padx=10, pady=(0, 8))
+
+        self._app_pkg_entry = ctk.CTkEntry(
+            app_row,
+            placeholder_text="실행할 앱 패키지명 (우측 버튼으로 포챔스 선택 가능)",
+            fg_color="#131C31",
+            border_color=BORDER_COLOR,
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Consolas", size=11),
+            height=28,
+        )
+        self._app_pkg_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._app_pkg_entry.bind("<FocusOut>", lambda _e: self._on_option_changed())
+
+        self._load_apps_btn = ctk.CTkButton(
+            app_row,
+            text="앱 목록 불러오기",
+            width=116,
+            height=28,
+            fg_color="#1D4ED8",
+            hover_color="#1E40AF",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            command=self._on_load_apps_clicked,
+        )
+        self._load_apps_btn.pack(side="right")
+
+        # Quality / FPS Preset row
         preset_row = ctk.CTkFrame(card, fg_color="transparent")
-        preset_row.pack(fill="x", padx=14, pady=(0, 10))
+        preset_row.pack(fill="x", padx=14, pady=(0, 8))
 
         ctk.CTkLabel(
             preset_row,
@@ -308,14 +400,14 @@ class LauncherApp(ctk.CTk):
             dropdown_fg_color="#1E293B",
             text_color=TEXT_PRIMARY,
             font=ctk.CTkFont(family="Malgun Gothic", size=12),
-            height=32,
+            height=30,
             command=self._on_option_changed,
         )
         self._preset_menu.pack(side="left", fill="x", expand=True)
 
-        # Checkboxes 2x2 grid
+        # Checkboxes grid
         grid = ctk.CTkFrame(card, fg_color="transparent")
-        grid.pack(fill="x", padx=14, pady=(0, 8))
+        grid.pack(fill="x", padx=14, pady=(0, 6))
         grid.grid_columnconfigure(0, weight=1)
         grid.grid_columnconfigure(1, weight=1)
 
@@ -323,17 +415,19 @@ class LauncherApp(ctk.CTk):
         self._stay_awake_var = ctk.BooleanVar(value=True)
         self._audio_var = ctk.BooleanVar(value=True)
         self._always_on_top_var = ctk.BooleanVar(value=False)
+        self._keep_app_var = ctk.BooleanVar(value=True)
 
         cb_font = ctk.CTkFont(family="Malgun Gothic", size=12)
 
-        ctk.CTkCheckBox(
+        self._screen_off_cb = ctk.CTkCheckBox(
             grid,
             text="스마트폰 화면 끄기 (-S)",
             variable=self._screen_off_var,
             font=cb_font,
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
-        ).grid(row=0, column=0, sticky="w", pady=4)
+        )
+        self._screen_off_cb.grid(row=0, column=0, sticky="w", pady=3)
 
         ctk.CTkCheckBox(
             grid,
@@ -342,7 +436,7 @@ class LauncherApp(ctk.CTk):
             font=cb_font,
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
-        ).grid(row=0, column=1, sticky="w", pady=4)
+        ).grid(row=0, column=1, sticky="w", pady=3)
 
         ctk.CTkCheckBox(
             grid,
@@ -351,7 +445,7 @@ class LauncherApp(ctk.CTk):
             font=cb_font,
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
-        ).grid(row=1, column=0, sticky="w", pady=4)
+        ).grid(row=1, column=0, sticky="w", pady=3)
 
         ctk.CTkCheckBox(
             grid,
@@ -360,7 +454,17 @@ class LauncherApp(ctk.CTk):
             font=cb_font,
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
-        ).grid(row=1, column=1, sticky="w", pady=4)
+        ).grid(row=1, column=1, sticky="w", pady=3)
+
+        self._keep_app_cb = ctk.CTkCheckBox(
+            grid,
+            text="창 닫아도 앱 유지 (--no-vd-destroy-content)",
+            variable=self._keep_app_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        )
+        self._keep_app_cb.grid(row=2, column=0, columnspan=2, sticky="w", pady=3)
 
         # Window geometry info row
         geom_row = ctk.CTkFrame(card, fg_color="transparent")
@@ -391,14 +495,14 @@ class LauncherApp(ctk.CTk):
         self._launch_btn = ctk.CTkButton(
             self._root_container,
             text="▶  포켓몬 챔피언스 실행 (scrcpy)",
-            height=46,
+            height=44,
             corner_radius=12,
             fg_color=ACCENT_GREEN,
             hover_color=ACCENT_GREEN_HOVER,
             font=ctk.CTkFont(family="Malgun Gothic", size=15, weight="bold"),
             command=self._on_launch_clicked,
         )
-        self._launch_btn.pack(fill="x", pady=(4, 12))
+        self._launch_btn.pack(fill="x", pady=(2, 10))
 
     def _build_console_section(self) -> None:
         self._console = LogConsole(
@@ -416,7 +520,7 @@ class LauncherApp(ctk.CTk):
             border_color=BORDER_COLOR,
             corner_radius=12,
         )
-        card.pack(fill="x", pady=(0, 10))
+        card.pack(fill="x", pady=(0, 8))
 
         ctk.CTkLabel(
             card,
@@ -424,7 +528,7 @@ class LauncherApp(ctk.CTk):
             font=ctk.CTkFont(family="Malgun Gothic", size=13, weight="bold"),
             text_color="#CBD5E1",
             anchor="w",
-        ).pack(fill="x", padx=14, pady=(10, 8))
+        ).pack(fill="x", padx=14, pady=(8, 6))
         return card
 
     # --------------------------------------------------------------- State Sync
@@ -436,6 +540,22 @@ class LauncherApp(ctk.CTk):
             self._connect_ip_entry.insert(0, self.config_mgr.last_connect_ip_port)
 
         opts = self.config_mgr.get_launch_options()
+        mode_label = (
+            MODE_LABEL_VIRTUAL
+            if opts.display_mode == DISPLAY_MODE_VIRTUAL
+            else MODE_LABEL_MIRROR
+        )
+        self._mode_var.set(mode_label)
+
+        vd_label = self._vd_key_to_label.get(
+            opts.virtual_display_size,
+            VIRTUAL_DISPLAY_PRESETS[DEFAULT_VIRTUAL_DISPLAY_KEY].label,
+        )
+        self._vd_size_var.set(vd_label)
+        if opts.target_app_package:
+            self._app_pkg_entry.insert(0, opts.target_app_package)
+        self._keep_app_var.set(opts.keep_app_on_close)
+
         preset_label = self._preset_key_to_label.get(
             opts.preset, PRESETS[DEFAULT_PRESET_KEY].label
         )
@@ -444,6 +564,8 @@ class LauncherApp(ctk.CTk):
         self._stay_awake_var.set(opts.stay_awake)
         self._audio_var.set(opts.enable_audio)
         self._always_on_top_var.set(opts.always_on_top)
+
+        self._apply_mode_ui_state()
         self._update_geometry_label()
 
     def _collect_launch_options(self) -> LaunchOptions:
@@ -451,8 +573,20 @@ class LauncherApp(ctk.CTk):
         preset_key = self._preset_label_to_key.get(
             self._preset_var.get(), DEFAULT_PRESET_KEY
         )
+        vd_key = self._vd_label_to_key.get(
+            self._vd_size_var.get(), DEFAULT_VIRTUAL_DISPLAY_KEY
+        )
+        display_mode = (
+            DISPLAY_MODE_VIRTUAL
+            if self._mode_var.get() == MODE_LABEL_VIRTUAL
+            else DISPLAY_MODE_MIRROR
+        )
         return LaunchOptions(
             preset=preset_key,
+            display_mode=display_mode,
+            virtual_display_size=vd_key,
+            target_app_package=self._app_pkg_entry.get().strip(),
+            keep_app_on_close=self._keep_app_var.get(),
             turn_screen_off=self._screen_off_var.get(),
             stay_awake=self._stay_awake_var.get(),
             enable_audio=self._audio_var.get(),
@@ -463,6 +597,27 @@ class LauncherApp(ctk.CTk):
             window_width=saved.window_width,
             window_height=saved.window_height,
         )
+
+    def _apply_mode_ui_state(self) -> None:
+        is_virtual = self._mode_var.get() == MODE_LABEL_VIRTUAL
+        if is_virtual:
+            self._vd_panel.pack(
+                fill="x", padx=14, pady=(0, 8), after=self._mode_selector
+            )
+            self._screen_off_cb.configure(
+                state="disabled", text="스마트폰 화면 끄기 (-S · 미러링 전용)"
+            )
+            self._keep_app_cb.configure(state="normal")
+        else:
+            self._vd_panel.pack_forget()
+            self._screen_off_cb.configure(
+                state="normal", text="스마트폰 화면 끄기 (-S)"
+            )
+            self._keep_app_cb.configure(state="disabled")
+
+    def _on_mode_changed(self, _value: str) -> None:
+        self._apply_mode_ui_state()
+        self._on_option_changed()
 
     def _on_option_changed(self, *_args: object) -> None:
         self.config_mgr.update_launch_options(self._collect_launch_options())
@@ -503,7 +658,7 @@ class LauncherApp(ctk.CTk):
                 f"위치: {get_bin_dir()}"
             )
             self._bin_warning.pack(
-                fill="x", pady=(0, 10), after=self._root_container.winfo_children()[0]
+                fill="x", pady=(0, 8), after=self._root_container.winfo_children()[0]
             )
         return ok
 
@@ -582,6 +737,38 @@ class LauncherApp(ctk.CTk):
             )
 
     # ------------------------------------------------------------ User Actions
+
+    def _on_load_apps_clicked(self) -> None:
+        if not self._refresh_binary_status():
+            self._schedule_log("[오류] bin/ 폴더에 공식 scrcpy 릴리즈 파일을 먼저 배치하세요.")
+            return
+
+        selected = self._get_selected_device()
+        if selected is None or not selected.is_ready:
+            self._schedule_log("[안내] 먼저 안드로이드 기기를 USB 또는 무선으로 연결하세요.")
+            return
+
+        self._load_apps_btn.configure(state="disabled", text="불러오는 중...")
+
+        def _worker() -> None:
+            ok, apps, msg = self.device_mgr.list_installed_apps(serial=selected.serial)
+
+            def _done() -> None:
+                self._load_apps_btn.configure(state="normal", text="앱 목록 불러오기")
+                if ok and apps:
+                    AppPickerDialog(self, apps, self._on_app_picked)
+                else:
+                    self._schedule_log(f"[실패] 앱 목록 조회 실패: {msg}")
+
+            self.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_app_picked(self, app: InstalledApp) -> None:
+        self._app_pkg_entry.delete(0, "end")
+        self._app_pkg_entry.insert(0, app.package)
+        self._on_option_changed()
+        self._schedule_log(f"[설정] 실행 대상 앱 지정: {app.name} ({app.package})")
 
     def _on_pair_clicked(self) -> None:
         ip_port = self._pair_ip_entry.get().strip()

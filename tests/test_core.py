@@ -1,4 +1,4 @@
-"""Unit tests for config persistence, ADB device parsing, and scrcpy CLI building."""
+"""Unit tests for config persistence, ADB/app parsing, and scrcpy CLI building."""
 
 from __future__ import annotations
 
@@ -7,8 +7,13 @@ import unittest
 from pathlib import Path
 
 from app.config_manager import ConfigManager
-from app.device_manager import parse_adb_devices_output
-from app.presets import LaunchOptions, build_scrcpy_args
+from app.device_manager import parse_adb_devices_output, parse_scrcpy_list_apps_output
+from app.presets import (
+    DISPLAY_MODE_MIRROR,
+    DISPLAY_MODE_VIRTUAL,
+    LaunchOptions,
+    build_scrcpy_args,
+)
 
 
 class TestConfigManager(unittest.TestCase):
@@ -20,6 +25,10 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(mgr.last_connect_ip_port, "")
             opts = mgr.get_launch_options()
             self.assertEqual(opts.preset, "high_60")
+            self.assertEqual(opts.display_mode, DISPLAY_MODE_VIRTUAL)
+            self.assertEqual(opts.virtual_display_size, "fhd_landscape")
+            self.assertEqual(opts.target_app_package, "")
+            self.assertTrue(opts.keep_app_on_close)
             self.assertTrue(opts.turn_screen_off)
             self.assertTrue(opts.stay_awake)
             self.assertTrue(opts.enable_audio)
@@ -27,12 +36,19 @@ class TestConfigManager(unittest.TestCase):
             self.assertEqual(opts.window_title, "Pokemon Champions PC")
 
             mgr.last_connect_ip_port = "192.168.0.42:5555"
+            opts.target_app_package = "jp.pokemon.pokemonchampions"
+            opts.virtual_display_size = "hd_plus_landscape"
+            mgr.update_launch_options(opts)
             mgr.save_window_geometry(100, 120, 1280, 720)
             mgr.console_expanded = True
 
             reloaded = ConfigManager(config_path=cfg_path)
             self.assertEqual(reloaded.last_connect_ip_port, "192.168.0.42:5555")
             reloaded_opts = reloaded.get_launch_options()
+            self.assertEqual(
+                reloaded_opts.target_app_package, "jp.pokemon.pokemonchampions"
+            )
+            self.assertEqual(reloaded_opts.virtual_display_size, "hd_plus_landscape")
             self.assertEqual(reloaded_opts.window_x, 100)
             self.assertEqual(reloaded_opts.window_y, 120)
             self.assertEqual(reloaded_opts.window_width, 1280)
@@ -40,7 +56,7 @@ class TestConfigManager(unittest.TestCase):
             self.assertTrue(reloaded.console_expanded)
 
 
-class TestAdbParsing(unittest.TestCase):
+class TestAdbAndAppParsing(unittest.TestCase):
     def test_parse_usb_and_wireless_devices(self) -> None:
         sample = """List of devices attached
 R3CT80ABCDE            device product:dm3qksx model:SM_S918N device:dm3q transport_id:1
@@ -64,11 +80,45 @@ ABC12345               unauthorized transport_id:4
         self.assertEqual(devices[3].state, "unauthorized")
         self.assertFalse(devices[3].is_ready)
 
+    def test_parse_scrcpy_list_apps_prioritizes_pokemon(self) -> None:
+        sample = """scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>
+List of apps:
+ * Settings                       com.android.settings
+ - YouTube                        com.google.android.youtube
+ - Pokémon Champions              jp.pokemon.pokemonchampions
+ - KakaoTalk                      com.kakao.talk
+"""
+        apps = parse_scrcpy_list_apps_output(sample)
+        self.assertEqual(len(apps), 4)
+        self.assertEqual(apps[0].package, "jp.pokemon.pokemonchampions")
+        self.assertFalse(apps[0].is_system)
+        self.assertEqual(apps[-1].package, "com.android.settings")
+        self.assertTrue(apps[-1].is_system)
+
 
 class TestScrcpyCommandBuilder(unittest.TestCase):
-    def test_high_120_with_all_flags(self) -> None:
+    def test_virtual_display_mode_with_start_app(self) -> None:
+        opts = LaunchOptions(
+            preset="high_60",
+            display_mode=DISPLAY_MODE_VIRTUAL,
+            virtual_display_size="fhd_landscape",
+            target_app_package="jp.pokemon.pokemonchampions",
+            keep_app_on_close=True,
+            turn_screen_off=True,  # Must be omitted in virtual display mode
+            stay_awake=True,
+            enable_audio=True,
+            always_on_top=False,
+        )
+        cmd = build_scrcpy_args("bin\\scrcpy.exe", opts, serial="R3CT80ABCDE")
+        self.assertIn("--new-display=1920x1080", cmd)
+        self.assertIn("--no-vd-destroy-content", cmd)
+        self.assertIn("--start-app=jp.pokemon.pokemonchampions", cmd)
+        self.assertNotIn("--turn-screen-off", cmd)
+
+    def test_mirror_mode_high_120_with_all_flags(self) -> None:
         opts = LaunchOptions(
             preset="high_120",
+            display_mode=DISPLAY_MODE_MIRROR,
             turn_screen_off=True,
             stay_awake=True,
             enable_audio=True,
@@ -99,9 +149,12 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
             ],
         )
 
-    def test_wireless_tcpip_no_audio(self) -> None:
+    def test_wireless_tcpip_no_audio_device_default_vd(self) -> None:
         opts = LaunchOptions(
             preset="wireless_60",
+            display_mode=DISPLAY_MODE_VIRTUAL,
+            virtual_display_size="device_default",
+            keep_app_on_close=False,
             turn_screen_off=False,
             stay_awake=False,
             enable_audio=False,
@@ -114,6 +167,8 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
             tcpip_target="192.168.0.25:5555",
         )
         self.assertIn("--tcpip=192.168.0.25:5555", cmd)
+        self.assertIn("--new-display", cmd)
+        self.assertNotIn("--no-vd-destroy-content", cmd)
         self.assertIn("--max-fps=60", cmd)
         self.assertIn("--video-bit-rate=10M", cmd)
         self.assertIn("--no-audio", cmd)

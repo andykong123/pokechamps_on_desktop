@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from app.paths import get_config_path
-from app.presets import DEFAULT_PRESET_KEY, DEFAULT_WINDOW_TITLE, LaunchOptions
+from app.presets import (
+    DEFAULT_PRESET_KEY,
+    DEFAULT_VIRTUAL_DISPLAY_KEY,
+    DEFAULT_WINDOW_TITLE,
+    DISPLAY_MODE_VIRTUAL,
+    LaunchOptions,
+)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "wireless": {
@@ -17,6 +23,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "launch_options": {
         "preset": DEFAULT_PRESET_KEY,
+        "display_mode": DISPLAY_MODE_VIRTUAL,
+        "virtual_display_size": DEFAULT_VIRTUAL_DISPLAY_KEY,
+        "target_app_package": "",
+        "keep_app_on_close": True,
         "turn_screen_off": True,
         "stay_awake": True,
         "enable_audio": True,
@@ -101,6 +111,12 @@ class ConfigManager:
         opts = self.data["launch_options"]
         return LaunchOptions(
             preset=str(opts.get("preset", DEFAULT_PRESET_KEY)),
+            display_mode=str(opts.get("display_mode", DISPLAY_MODE_VIRTUAL)),
+            virtual_display_size=str(
+                opts.get("virtual_display_size", DEFAULT_VIRTUAL_DISPLAY_KEY)
+            ),
+            target_app_package=str(opts.get("target_app_package", "")),
+            keep_app_on_close=bool(opts.get("keep_app_on_close", True)),
             turn_screen_off=bool(opts.get("turn_screen_off", True)),
             stay_awake=bool(opts.get("stay_awake", True)),
             enable_audio=bool(opts.get("enable_audio", True)),
@@ -116,6 +132,10 @@ class ConfigManager:
         self.data["launch_options"].update(
             {
                 "preset": options.preset,
+                "display_mode": options.display_mode,
+                "virtual_display_size": options.virtual_display_size,
+                "target_app_package": options.target_app_package.strip(),
+                "keep_app_on_close": options.keep_app_on_close,
                 "turn_screen_off": options.turn_screen_off,
                 "stay_awake": options.stay_awake,
                 "enable_audio": options.enable_audio,
