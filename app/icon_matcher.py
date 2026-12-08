@@ -1,4 +1,4 @@
-"""100% local OpenCV masked multi-scale template matcher for Pokémon Champions HP-bar icons."""
+"""100% local OpenCV color + edge hybrid template matcher (supports normal & Shiny Pokémon)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image, ImageGrab
 
 # Fixed relative [x1, y1, x2, y2] ratios for the HP-bar Pokémon portrait badges
-# inside the Pokémon Champions 16:9 battle viewport (slightly padded so template slides cleanly):
+# inside the Pokémon Champions 16:9 battle viewport:
 OPPONENT_ICON_ROI: tuple[float, float, float, float] = (0.798, 0.052, 0.868, 0.175)
 PLAYER_ICON_ROI: tuple[float, float, float, float] = (0.010, 0.830, 0.080, 0.952)
 
@@ -35,8 +35,20 @@ def get_icon_db_path() -> Path:
     return Path(__file__).resolve().parent / "data" / "pokemon_icon_db.json.gz"
 
 
-def _prep_query_bgr(crop: Image.Image) -> np.ndarray:
-    """Normalize query crop to a fixed 48x48 BGR image for fast multi-scale template matching."""
+def _compute_edge_map(bgr: np.ndarray) -> np.ndarray:
+    """Compute color-invariant Sobel gradient magnitude map (handles Shiny recolors)."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    mx = float(mag.max())
+    if mx > 1e-6:
+        mag = (mag / mx) * 255.0
+    return mag.astype(np.uint8)
+
+
+def _prep_query(crop: Image.Image) -> tuple[np.ndarray, np.ndarray]:
+    """Normalize query crop to a fixed ~48px BGR + edge map."""
     rgb = np.array(crop.convert("RGB"), dtype=np.uint8)
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     h, w = bgr.shape[:2]
@@ -44,17 +56,27 @@ def _prep_query_bgr(crop: Image.Image) -> np.ndarray:
     scale = target / float(max(h, w, 1))
     nh = max(24, int(round(h * scale)))
     nw = max(24, int(round(w * scale)))
-    return cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
+    resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
+    return (resized, _compute_edge_map(resized))
 
 
 class PokemonIconMatcher:
-    """Matches HP-bar Pokémon icons using OpenCV masked multi-scale template matching."""
+    """Matches HP-bar Pokémon icons using color + edge hybrid OpenCV template matching."""
 
     def __init__(self, db_path: Path | None = None) -> None:
         self._db_path = db_path or get_icon_db_path()
-        # (id, korean_name, bgr_tmpl, mask_tmpl, bgr_flip, mask_flip)
+        # (id, name, bgr, edge, mask, bgr_flip, edge_flip, mask_flip)
         self._entries: list[
-            tuple[int, str, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+            tuple[
+                int,
+                str,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+                np.ndarray,
+            ]
         ] = []
         self._loaded = False
 
@@ -71,15 +93,30 @@ class PokemonIconMatcher:
         for item in data.get("pokemon", []):
             raw = base64.b64decode(item["t"])
             rgba = np.frombuffer(raw, dtype=np.uint8).reshape((size, size, 4))
-            bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
             alpha = rgba[:, :, 3]
             mask = np.where(alpha > 80, np.uint8(255), np.uint8(0))
             if int(mask.sum()) < 255 * 20:
                 continue
+
+            bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+            # Zero out transparent background so Sobel captures exact silhouette contour
+            bgr_masked = cv2.bitwise_and(bgr, bgr, mask=mask)
+            edge = _compute_edge_map(bgr_masked)
+
             bgr_flip = cv2.flip(bgr, 1)
+            edge_flip = cv2.flip(edge, 1)
             mask_flip = cv2.flip(mask, 1)
             self._entries.append(
-                (int(item["id"]), str(item["name"]), bgr, mask, bgr_flip, mask_flip)
+                (
+                    int(item["id"]),
+                    str(item["name"]),
+                    bgr,
+                    edge,
+                    mask,
+                    bgr_flip,
+                    edge_flip,
+                    mask_flip,
+                )
             )
         return len(self._entries) > 0
 
@@ -89,29 +126,43 @@ class PokemonIconMatcher:
         if not self.ensure_loaded():
             return []
 
-        q_bgr = _prep_query_bgr(crop)
+        q_bgr, q_edge = _prep_query(crop)
         qh, qw = q_bgr.shape[:2]
 
         scored: list[IconMatch] = []
-        for pid, name, bgr, mask, bgr_flip, mask_flip in self._entries:
+        for pid, name, bgr, edge, mask, bgr_f, edge_f, mask_f in self._entries:
             best_score = -1.0
             for scale in _MATCH_SCALES:
                 th = max(12, int(round(bgr.shape[0] * scale)))
                 tw = max(12, int(round(bgr.shape[1] * scale)))
                 if th >= qh or tw >= qw:
                     continue
-                for tbgr, tmask in ((bgr, mask), (bgr_flip, mask_flip)):
+                for tbgr, tedge, tmask in ((bgr, edge, mask), (bgr_f, edge_f, mask_f)):
                     if scale != 1.0:
                         sbgr = cv2.resize(tbgr, (tw, th), interpolation=cv2.INTER_AREA)
+                        sedge = cv2.resize(tedge, (tw, th), interpolation=cv2.INTER_AREA)
                         smask = cv2.resize(tmask, (tw, th), interpolation=cv2.INTER_NEAREST)
                     else:
-                        sbgr, smask = tbgr, tmask
-                    res = cv2.matchTemplate(
+                        sbgr, sedge, smask = tbgr, tedge, tmask
+
+                    res_c = cv2.matchTemplate(
                         q_bgr, sbgr, cv2.TM_CCOEFF_NORMED, mask=smask
                     )
-                    _, max_val, _, _ = cv2.minMaxLoc(res)
-                    if np.isfinite(max_val) and max_val > best_score:
-                        best_score = float(max_val)
+                    _, c_val, _, _ = cv2.minMaxLoc(res_c)
+
+                    res_e = cv2.matchTemplate(
+                        q_edge, sedge, cv2.TM_CCOEFF_NORMED, mask=smask
+                    )
+                    _, e_val, _, _ = cv2.minMaxLoc(res_e)
+
+                    if not (np.isfinite(c_val) and np.isfinite(e_val)):
+                        continue
+
+                    # Normal Pokémon benefit from color+edge; Shiny Pokémon stay strong via edge
+                    combined = max(0.75 * float(c_val) + 0.25 * float(e_val), 0.78 * float(e_val))
+                    if combined > best_score:
+                        best_score = combined
+
             if best_score > -1.0:
                 scored.append(IconMatch(species_id=pid, korean_name=name, score=best_score))
 
