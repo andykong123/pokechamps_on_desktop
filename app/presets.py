@@ -159,10 +159,11 @@ def build_scrcpy_args(
     if options.turn_screen_off:
         args.append("--turn-screen-off")
 
-    # --stay-awake works when plugged in; --screen-off-timeout also protects wireless sessions.
+    # --stay-awake works when plugged in; --screen-off-timeout also protects wireless sessions
+    # (6 hours while scrcpy is running; scrcpy automatically restores the phone's original timeout on exit).
     if options.stay_awake:
         args.append("--stay-awake")
-        args.append("--screen-off-timeout=3600")
+        args.append("--screen-off-timeout=21600")
 
     if not options.enable_audio:
         args.append("--no-audio")

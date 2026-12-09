@@ -1,6 +1,6 @@
 {
-  "version": "1.1.6",
+  "version": "1.1.7",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "605f50f7db1fc38dac526a61a9ec7167694ff1811a96c109d6f73db0f80266ab",
-  "notes": "자동 업데이트 직후 재실행 시 Failed to load Python DLL(_MEI) 오류 완전 해결"
+  "sha256": "a215ef5407f6891080fc61b8cb8044d7809abce9e4535200a06e24f6390ec5d0",
+  "notes": "고해상도 네이티브 HiDPI 앱 아이콘(작업표시줄·타이틀바 선명도 개선) 및 실행 중 자동 잠금 방지 6시간 확장"
 }

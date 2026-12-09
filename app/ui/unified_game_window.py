@@ -27,6 +27,7 @@ from app.win32_helper import (
     is_child_of,
     resize_child_to_parent,
     send_scrcpy_screen_toggle,
+    set_window_icon_hires,
 )
 
 TOP_BAR_HEIGHT = 38
@@ -74,11 +75,17 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         self.minsize(900, 560)
         icon_path = get_icon_path()
         if icon_path.exists():
-            try:
-                self.iconbitmap(str(icon_path))
-                self.after(200, lambda p=str(icon_path): self.iconbitmap(p))
-            except Exception:
-                pass
+            icon_str = str(icon_path)
+
+            def _apply_icon() -> None:
+                try:
+                    self.iconbitmap(icon_str)
+                    set_window_icon_hires(self.winfo_id(), icon_str)
+                except Exception:
+                    pass
+
+            _apply_icon()
+            self.after(200, _apply_icon)
         opts = config_mgr.get_launch_options() if config_mgr else None
         if (
             opts

@@ -32,6 +32,7 @@ from app.updater import (
     check_for_update,
     download_and_prepare_update,
 )
+from app.win32_helper import set_window_icon_hires
 
 BG_COLOR = "#0B1120"
 CARD_COLOR = "#131C31"
@@ -495,7 +496,7 @@ class LauncherApp(ctk.CTk):
 
         ctk.CTkCheckBox(
             grid,
-            text="자동 잠금 방지 (유선+무선 1시간)",
+            text="자동 잠금 방지 (실행 중 6시간)",
             variable=self._stay_awake_var,
             font=cb_font,
             text_color=TEXT_PRIMARY,
@@ -706,11 +707,17 @@ class LauncherApp(ctk.CTk):
     def _apply_window_icon(self) -> None:
         icon_path = get_icon_path()
         if icon_path.exists():
-            try:
-                self.iconbitmap(str(icon_path))
-                self.after(200, lambda p=str(icon_path): self.iconbitmap(p))
-            except Exception:
-                pass
+            icon_str = str(icon_path)
+
+            def _apply_now() -> None:
+                try:
+                    self.iconbitmap(icon_str)
+                    set_window_icon_hires(self.winfo_id(), icon_str)
+                except Exception:
+                    pass
+
+            _apply_now()
+            self.after(200, _apply_now)
 
     def _fit_window_height(self) -> None:
         """Ensure the launch button and ~3-line log console fit cleanly on any DPI."""

@@ -117,7 +117,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
         self.assertIn("--keyboard=uhid", cmd)
         self.assertIn("--turn-screen-off", cmd)
         self.assertIn("--stay-awake", cmd)
-        self.assertIn("--screen-off-timeout=3600", cmd)
+        self.assertIn("--screen-off-timeout=21600", cmd)
 
     def test_high_120_with_all_flags(self) -> None:
         opts = LaunchOptions(
@@ -152,7 +152,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "--keyboard=uhid",
                 "--turn-screen-off",
                 "--stay-awake",
-                "--screen-off-timeout=3600",
+                "--screen-off-timeout=21600",
                 "--always-on-top",
                 "--window-title=Pokemon Champions PC",
                 "--window-borderless",

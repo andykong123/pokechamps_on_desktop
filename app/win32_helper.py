@@ -716,3 +716,67 @@ def send_scrcpy_screen_toggle(hwnd: int, *, turn_on: bool) -> bool:
         return _send_inputs(release_mods)
     except OSError:
         return False
+
+
+_HICON_CACHE: list[int] = []
+
+
+def set_window_icon_hires(hwnd: int, ico_path: str) -> bool:
+    """Apply crisp HiDPI ICON_BIG (Taskbar/Alt+Tab) and ICON_SMALL (Titlebar) via Win32 LoadImageW."""
+    if sys.platform != "win32" or not hwnd or not ico_path:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        root_hwnd = get_root_hwnd(hwnd)
+        if not root_hwnd or not user32.IsWindow(root_hwnd):
+            return False
+
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        SM_CXICON = 11
+        SM_CYICON = 12
+        SM_CXSMICON = 49
+        SM_CYSMICON = 50
+
+        user32.LoadImageW.argtypes = [
+            ctypes.wintypes.HINSTANCE,
+            ctypes.wintypes.LPCWSTR,
+            ctypes.wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.wintypes.UINT,
+        ]
+        user32.LoadImageW.restype = ctypes.wintypes.HANDLE
+        user32.SendMessageW.argtypes = [
+            ctypes.wintypes.HWND,
+            ctypes.wintypes.UINT,
+            ctypes.wintypes.WPARAM,
+            ctypes.wintypes.LPARAM,
+        ]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+
+        big_w = max(48, int(user32.GetSystemMetrics(SM_CXICON)))
+        big_h = max(48, int(user32.GetSystemMetrics(SM_CYICON)))
+        small_w = max(24, int(user32.GetSystemMetrics(SM_CXSMICON)))
+        small_h = max(24, int(user32.GetSystemMetrics(SM_CYSMICON)))
+
+        hicon_big = int(
+            user32.LoadImageW(None, str(ico_path), IMAGE_ICON, big_w, big_h, LR_LOADFROMFILE)
+            or 0
+        )
+        hicon_small = int(
+            user32.LoadImageW(None, str(ico_path), IMAGE_ICON, small_w, small_h, LR_LOADFROMFILE)
+            or 0
+        )
+        if hicon_big:
+            user32.SendMessageW(root_hwnd, WM_SETICON, ICON_BIG, hicon_big)
+            _HICON_CACHE.append(hicon_big)
+        if hicon_small:
+            user32.SendMessageW(root_hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+            _HICON_CACHE.append(hicon_small)
+        return bool(hicon_big or hicon_small)
+    except OSError:
+        return False
