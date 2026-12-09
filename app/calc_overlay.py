@@ -60,6 +60,7 @@ SEARCH_CLOSE_BTN_Y_CSS = 48.0
 MOVE_SLOT_X_CSS = 90.0
 MOVE_SLOT_FIRST_OFFSET_CSS = 68.0
 MOVE_SLOT_ROW_STEP_CSS = 38.0
+STATUS_MOVES_CHECKBOX_RIGHT_OFFSET_CSS = 95.0
 
 
 def _cdp_call(
@@ -150,11 +151,11 @@ def _cdp_wheel(browser: object, x_css: float, y_css: float, delta_y: float) -> N
     )
 
 
-def _cdp_find_moves_header_y_css(browser: object, win: object) -> float | None:
-    """Locate the crimson '기술' section header Y (in CSS px) inside the scrolled 공격측 tab."""
+def _cdp_find_moves_header_y_css(browser: object, win: object) -> tuple[float | None, bool]:
+    """Locate the crimson '기술' header Y (CSS px) and whether '변화기 보기' is already checked."""
     out, _ = _cdp_call(browser, "Page.captureScreenshot", {"format": "png"}, timeout=4.0)
     if not out:
-        return None
+        return (None, True)
     try:
         raw = base64.b64decode(json.loads(out)["data"])
         arr = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
@@ -167,10 +168,22 @@ def _cdp_find_moves_header_y_css(browser: object, win: object) -> float | None:
         red = (sub[:, :, 0] > 180) & (sub[:, :, 1] < 95) & (sub[:, :, 2] < 95)
         ys = np.where(red.any(axis=1))[0]
         if len(ys) < 3:
-            return None
-        return (y0 + float(ys[-1])) / dpr - 6.0
+            return (None, True)
+        header_y_css = (y0 + float(ys[-1])) / dpr - 6.0
+
+        # Check '변화기 보기' checkbox square on the right of the '기술' row
+        w_css = arr.shape[1] / dpr
+        bx0 = max(0, int((w_css - STATUS_MOVES_CHECKBOX_RIGHT_OFFSET_CSS - 7.0) * dpr))
+        bx1 = min(arr.shape[1], int((w_css - STATUS_MOVES_CHECKBOX_RIGHT_OFFSET_CSS + 7.0) * dpr))
+        by0 = max(0, int((header_y_css - 7.0) * dpr))
+        by1 = min(arr.shape[0], int((header_y_css + 7.0) * dpr))
+        box_gray = arr[by0:by1, bx0:bx1, :].mean(axis=2)
+        dark_ratio = float((box_gray < 100).mean()) if box_gray.size > 0 else 0.0
+        # Unchecked has only thin border (~0.15 dark); checked is solid black fill (~0.55+ dark)
+        is_checked = dark_ratio >= 0.32
+        return (header_y_css, is_checked)
     except Exception:
-        return None
+        return (None, True)
 
 
 def _cdp_select_move_at(
@@ -346,8 +359,16 @@ def _cdp_fill_pokemon(
                     _cdp_wheel(browser, w_css * 0.5, h_css * 0.5, 220.0)
                     time.sleep(0.06)
                 time.sleep(0.28)
-                header_y = _cdp_find_moves_header_y_css(browser, win)
+                header_y, status_checked = _cdp_find_moves_header_y_css(browser, win)
                 if header_y is not None:
+                    # Ensure '변화기 보기' is checked before searching moves so 방어/리플렉터/빛의장막 etc. appear
+                    if not status_checked:
+                        _cdp_click(
+                            browser,
+                            max(20.0, w_css - STATUS_MOVES_CHECKBOX_RIGHT_OFFSET_CSS),
+                            header_y,
+                        )
+                        time.sleep(0.20)
                     for idx, mv in enumerate(clean_moves):
                         slot_y = header_y + MOVE_SLOT_FIRST_OFFSET_CSS + idx * MOVE_SLOT_ROW_STEP_CSS
                         if slot_y < h_css - 68.0:
