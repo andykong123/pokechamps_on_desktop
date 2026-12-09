@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "1.1.5"
+APP_VERSION = "1.1.6"
 VERSION_JSON_URL = (
     "https://raw.githubusercontent.com/andykong123/pokechamps_on_desktop/"
     "main/releases/version.json"
@@ -139,6 +139,33 @@ def download_and_prepare_update(
         return (False, None, f"업데이트 다운로드 실패: {exc}")
 
 
+def _build_clean_relaunch_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Strip PyInstaller --onefile _PYI_*/_MEIPASS* vars so relaunched .exe unpacks cleanly."""
+    src = os.environ if base_env is None else base_env
+    clean: dict[str, str] = {}
+    meipass = getattr(sys, "_MEIPASS", "") or ""
+    meipass_norm = os.path.normcase(os.path.normpath(meipass)) if meipass else ""
+    skip_exact = {"_MEIPASS2", "TCL_LIBRARY", "TK_LIBRARY", "PYTHONHOME", "PYTHONPATH"}
+
+    for key, val in src.items():
+        ku = key.upper()
+        if ku.startswith("_PYI_") or ku.startswith("_MEIPASS") or ku in skip_exact:
+            continue
+        if ku == "PATH":
+            parts = []
+            for p in val.split(os.pathsep):
+                p_norm = os.path.normcase(os.path.normpath(p)) if p else ""
+                if meipass_norm and p_norm == meipass_norm:
+                    continue
+                if "\\_mei" in p_norm or "/_mei" in p_norm:
+                    continue
+                parts.append(p)
+            clean[key] = os.pathsep.join(parts)
+        else:
+            clean[key] = val
+    return clean
+
+
 def apply_update_and_restart(new_exe_path: Path) -> tuple[bool, str]:
     """Spawn a detached PowerShell helper to swap the running .exe and relaunch it."""
     if not getattr(sys, "frozen", False):
@@ -170,6 +197,8 @@ for ($i = 0; $i -lt 32; $i++) {{
     }}
 }}
 if ($copied) {{
+    Get-ChildItem Env:_PYI_* -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
+    Get-ChildItem Env:_MEIPASS* -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue
     Start-Process -FilePath '{dst_ps}' -WorkingDirectory '{dir_ps}'
     Remove-Item -Force -LiteralPath '{src_ps}' -ErrorAction SilentlyContinue
 }}
@@ -178,6 +207,13 @@ if ($copied) {{
     ps_script.write_text(script_body, encoding="utf-8-sig")
 
     try:
+        flags = 0
+        if sys.platform == "win32":
+            flags = (
+                subprocess.CREATE_NO_WINDOW
+                | subprocess.DETACHED_PROCESS
+                | subprocess.CREATE_NEW_PROCESS_GROUP
+            )
         subprocess.Popen(
             [
                 "powershell",
@@ -189,7 +225,9 @@ if ($copied) {{
                 "-File",
                 str(ps_script),
             ],
-            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            env=_build_clean_relaunch_env(),
+            close_fds=True,
+            creationflags=flags,
         )
         return (True, "업데이터 실행 완료 — 런처를 재시작합니다.")
     except OSError as exc:

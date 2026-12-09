@@ -293,6 +293,25 @@ class TestOcrHelpers(unittest.TestCase):
         args_sw = build_scrcpy_args("scrcpy.exe", LaunchOptions(hardware_decoding=False))
         self.assertIn("--hwdec=disabled", args_sw)
 
+    def test_clean_relaunch_env_strips_pyinstaller_vars(self) -> None:
+        from app.updater import _build_clean_relaunch_env
+
+        fake_env = {
+            "SystemRoot": r"C:\Windows",
+            "_PYI_APPLICATION_HOME_DIR": r"C:\Temp\_MEI000079882",
+            "_PYI_ARCHIVE_FILE": r"C:\App\PokeChampsLauncher.exe",
+            "_MEIPASS2": r"C:\Temp\_MEI000079882",
+            "TCL_LIBRARY": r"C:\Temp\_MEI000079882\_tcl_data",
+            "PATH": r"C:\Temp\_MEI000079882;C:\Windows\System32",
+        }
+        cleaned = _build_clean_relaunch_env(fake_env)
+        self.assertEqual(cleaned["SystemRoot"], r"C:\Windows")
+        self.assertNotIn("_PYI_APPLICATION_HOME_DIR", cleaned)
+        self.assertNotIn("_PYI_ARCHIVE_FILE", cleaned)
+        self.assertNotIn("_MEIPASS2", cleaned)
+        self.assertNotIn("TCL_LIBRARY", cleaned)
+        self.assertEqual(cleaned["PATH"], r"C:\Windows\System32")
+
 
 if __name__ == "__main__":
     unittest.main()

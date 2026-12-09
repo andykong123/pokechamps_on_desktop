@@ -1,6 +1,6 @@
 {
-  "version": "1.1.5",
+  "version": "1.1.6",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "95323d701ddda84d5a31fc63ec166fc2105dd86a03f66bd55b3bee8ba8b6033d",
-  "notes": "하드웨어 디코딩(자동/해제) 체크옵션 추가 (초기 튕김 시 해제하면 --hwdec=disabled로 안정 실행)"
+  "sha256": "605f50f7db1fc38dac526a61a9ec7167694ff1811a96c109d6f73db0f80266ab",
+  "notes": "자동 업데이트 직후 재실행 시 Failed to load Python DLL(_MEI) 오류 완전 해결"
 }
