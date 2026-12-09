@@ -13,8 +13,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageGrab
 
-# Fixed relative [x1, y1, x2, y2] ratios for the HP-bar Pokémon portrait badges
-# inside the active (letterbox-stripped) Pokémon Champions battle video frame:
+# Unity CanvasScaler (Match Height) corner-anchored HUD offsets (in fractions of active video HEIGHT).
+# Works identically across 16:9 (1920x1080), 16:10 (Galaxy Tab), and 20:9/21:9 (Galaxy S26 Ultra)!
+# Opponent HP icon is anchored to TOP-RIGHT; Player HP icon is anchored to BOTTOM-LEFT.
+OPPONENT_ICON_H_OFFSET: tuple[float, float, float, float] = (0.435, 0.048, 0.265, 0.178)  # (from_right_1, y1, from_right_2, y2)
+PLAYER_ICON_H_OFFSET: tuple[float, float, float, float] = (0.018, 0.828, 0.175, 0.954)    # (from_left_1, y1, from_left_2, y2)
+
+# Legacy fallback ratios (kept for backward compatibility)
 OPPONENT_ICON_ROI: tuple[float, float, float, float] = (0.798, 0.052, 0.868, 0.175)
 PLAYER_ICON_ROI: tuple[float, float, float, float] = (0.010, 0.830, 0.080, 0.952)
 
@@ -237,24 +242,20 @@ class PokemonIconMatcher:
     def scan_active_video(
         self, active_img: Image.Image, *, top_k: int = 3
     ) -> tuple[list[IconMatch], list[IconMatch]]:
-        """Match opponent (top-right) & player (bottom-left) icons from a letterbox-stripped frame."""
+        """Match opponent (top-right) & player (bottom-left) icons using height-anchored Unity ROIs."""
         vw, vh = active_img.size
-        opp_crop = active_img.crop(
-            (
-                int(vw * OPPONENT_ICON_ROI[0]),
-                int(vh * OPPONENT_ICON_ROI[1]),
-                int(vw * OPPONENT_ICON_ROI[2]),
-                int(vh * OPPONENT_ICON_ROI[3]),
-            )
-        )
-        plr_crop = active_img.crop(
-            (
-                int(vw * PLAYER_ICON_ROI[0]),
-                int(vh * PLAYER_ICON_ROI[1]),
-                int(vw * PLAYER_ICON_ROI[2]),
-                int(vh * PLAYER_ICON_ROI[3]),
-            )
-        )
+        opp_x1 = max(0, vw - int(vh * OPPONENT_ICON_H_OFFSET[0]))
+        opp_y1 = max(0, int(vh * OPPONENT_ICON_H_OFFSET[1]))
+        opp_x2 = min(vw, vw - int(vh * OPPONENT_ICON_H_OFFSET[2]))
+        opp_y2 = min(vh, int(vh * OPPONENT_ICON_H_OFFSET[3]))
+
+        plr_x1 = max(0, int(vh * PLAYER_ICON_H_OFFSET[0]))
+        plr_y1 = max(0, int(vh * PLAYER_ICON_H_OFFSET[1]))
+        plr_x2 = min(vw, int(vh * PLAYER_ICON_H_OFFSET[2]))
+        plr_y2 = min(vh, int(vh * PLAYER_ICON_H_OFFSET[3]))
+
+        opp_crop = active_img.crop((opp_x1, opp_y1, opp_x2, opp_y2))
+        plr_crop = active_img.crop((plr_x1, plr_y1, plr_x2, plr_y2))
         return (
             self.match_image(opp_crop, side="opponent", top_k=top_k),
             self.match_image(plr_crop, side="player", top_k=top_k),

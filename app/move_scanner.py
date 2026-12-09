@@ -16,13 +16,14 @@ from PIL import Image
 
 from app.ocr_scanner import run_windows_korean_ocr
 
-# Fixed relative [x1, y1, x2, y2] ratios for the 4 move-name bands inside the active
-# (letterbox-stripped) battle video frame when the move selection menu is open.
-MOVE_NAME_ROIS: tuple[tuple[float, float, float, float], ...] = (
-    (0.804, 0.435, 0.935, 0.498),
-    (0.804, 0.555, 0.935, 0.618),
-    (0.804, 0.675, 0.935, 0.738),
-    (0.804, 0.795, 0.935, 0.858),
+# Right-anchored Unity CanvasScaler (Match Height) move-name bands inside the active battle frame.
+# Works identically across 16:9 (1920x1080), 16:10 (Galaxy Tab), and 20:9/21:9 phones!
+MOVE_NAME_H_RIGHT_OFFSETS: tuple[float, float] = (0.410, 0.135)  # (from_right_1, from_right_2) in fractions of vh
+MOVE_NAME_Y_BANDS: tuple[tuple[float, float], ...] = (
+    (0.435, 0.498),
+    (0.555, 0.618),
+    (0.675, 0.738),
+    (0.795, 0.858),
 )
 
 _MOVE_TOKEN_RE = re.compile(r"[가-힣0-9]+")
@@ -83,10 +84,12 @@ def is_move_menu_visible(active_img: Image.Image) -> bool:
     if vw < 200 or vh < 120:
         return False
 
-    # Each move bar has a solid dark-navy right section (x=0.88..0.93) and periwinkle border
+    # Each move bar has a solid dark-navy right section anchored to the right edge
     dark_bars = 0
-    for _x1, y1, _x2, y2 in MOVE_NAME_ROIS:
-        patch = arr[int(vh * y1) : int(vh * y2), int(vw * 0.87) : int(vw * 0.93), :]
+    nx1 = max(0, vw - int(vh * 0.275))
+    nx2 = min(vw, vw - int(vh * 0.140))
+    for y1, y2 in MOVE_NAME_Y_BANDS:
+        patch = arr[int(vh * y1) : int(vh * y2), nx1:nx2, :]
         if patch.size == 0:
             continue
         r = patch[:, :, 0].astype(np.float32)
@@ -123,12 +126,12 @@ def scan_active_moves(active_img: Image.Image) -> list[str]:
         return []
 
     vw, vh = active_img.size
+    mx1 = max(0, vw - int(vh * MOVE_NAME_H_RIGHT_OFFSETS[0]))
+    mx2 = min(vw, vw - int(vh * MOVE_NAME_H_RIGHT_OFFSETS[1]))
     with tempfile.TemporaryDirectory() as tmp:
         paths: list[Path] = []
-        for idx, (x1, y1, x2, y2) in enumerate(MOVE_NAME_ROIS):
-            crop = active_img.crop(
-                (int(vw * x1), int(vh * y1), int(vw * x2), int(vh * y2))
-            )
+        for idx, (y1, y2) in enumerate(MOVE_NAME_Y_BANDS):
+            crop = active_img.crop((mx1, int(vh * y1), mx2, int(vh * y2)))
             p = Path(tmp) / f"move_{idx}.png"
             _prep_move_crop(crop).save(p)
             paths.append(p)
