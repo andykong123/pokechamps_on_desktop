@@ -233,6 +233,13 @@ class TestOcrHelpers(unittest.TestCase):
         self.assertEqual(match_korean_move_name("및의장막"), "빛의장막")
         self.assertEqual(match_korean_move_name("대폭발"), "대폭발")
 
+    def test_normalize_calc_label_strips_form_parens(self) -> None:
+        from app.calc_overlay import _normalize_calc_label
+
+        self.assertEqual(_normalize_calc_label("킬가르도 (실드폼)"), "킬가르도")
+        self.assertEqual(_normalize_calc_label("메가 갸라도스"), "메가갸라도스")
+        self.assertEqual(_normalize_calc_label("10만볼트"), "10만볼트")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,15 +5,19 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
-from PIL import Image, ImageGrab
+from PIL import Image, ImageGrab, ImageOps
+
+from app.ocr_scanner import run_windows_korean_ocr
 
 from app.paths import get_app_dir
 from app.win32_helper import (
@@ -186,6 +190,49 @@ def _cdp_find_moves_header_y_css(browser: object, win: object) -> tuple[float | 
         return (None, True)
 
 
+def _normalize_calc_label(text: str) -> str:
+    """Normalize a Pokémon or move label from damage-calc.com for equality checks."""
+    if not text:
+        return ""
+    base = text.split("(", 1)[0]
+    return re.sub(r"\s+", "", base).strip()
+
+
+def _cdp_ocr_regions(
+    browser: object,
+    win: object,
+    css_boxes: list[tuple[float, float, float, float]],
+) -> list[str]:
+    """Capture one CDP screenshot and batch-OCR multiple CSS-pixel boxes via Windows OCR."""
+    if not css_boxes:
+        return []
+    out, _ = _cdp_call(browser, "Page.captureScreenshot", {"format": "png"}, timeout=4.0)
+    if not out:
+        return ["" for _ in css_boxes]
+    try:
+        raw = base64.b64decode(json.loads(out)["data"])
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+        dpr = float(win.evaluate_js("window.devicePixelRatio || 1") or 1.0)
+        iw, ih = img.size
+        with tempfile.TemporaryDirectory() as tmp:
+            paths: list[Path] = []
+            for idx, (x1, y1, x2, y2) in enumerate(css_boxes):
+                px1 = max(0, min(iw - 2, int(x1 * dpr)))
+                py1 = max(0, min(ih - 2, int(y1 * dpr)))
+                px2 = max(px1 + 2, min(iw, int(x2 * dpr)))
+                py2 = max(py1 + 2, min(ih, int(y2 * dpr)))
+                crop = img.crop((px1, py1, px2, py2))
+                up = crop.resize(
+                    (crop.width * 2, crop.height * 2), Image.Resampling.BICUBIC
+                )
+                p = Path(tmp) / f"slot_{idx}.png"
+                ImageOps.expand(up, border=20, fill=(255, 255, 255)).save(p)
+                paths.append(p)
+            return run_windows_korean_ocr(paths)
+    except Exception:
+        return ["" for _ in css_boxes]
+
+
 def _cdp_select_move_at(
     browser: object, win: object, x_css: float, y_css: float, move_name: str, width_css: float
 ) -> bool:
@@ -346,14 +393,19 @@ def _cdp_fill_pokemon(
                 time.sleep(0.04)
             time.sleep(0.12)
             if attacker:
-                _cdp_select_pokemon_at(
-                    browser,
-                    win,
-                    w_css * EXPANDED_POKEMON_SLOT_CSS[0],
-                    EXPANDED_POKEMON_SLOT_CSS[1],
-                    attacker,
-                    w_css,
+                cur_atk_list = _cdp_ocr_regions(
+                    browser, win, [(72.0, 152.0, max(180.0, w_css - 60.0), 192.0)]
                 )
+                cur_atk = _normalize_calc_label(cur_atk_list[0] if cur_atk_list else "")
+                if cur_atk != _normalize_calc_label(attacker):
+                    _cdp_select_pokemon_at(
+                        browser,
+                        win,
+                        w_css * EXPANDED_POKEMON_SLOT_CSS[0],
+                        EXPANDED_POKEMON_SLOT_CSS[1],
+                        attacker,
+                        w_css,
+                    )
             if clean_moves:
                 for _ in range(4):
                     _cdp_wheel(browser, w_css * 0.5, h_css * 0.5, 220.0)
@@ -361,18 +413,35 @@ def _cdp_fill_pokemon(
                 time.sleep(0.28)
                 header_y, status_checked = _cdp_find_moves_header_y_css(browser, win)
                 if header_y is not None:
-                    # Ensure '변화기 보기' is checked before searching moves so 방어/리플렉터/빛의장막 etc. appear
-                    if not status_checked:
-                        _cdp_click(
-                            browser,
-                            max(20.0, w_css - STATUS_MOVES_CHECKBOX_RIGHT_OFFSET_CSS),
-                            header_y,
+                    move_boxes = [
+                        (
+                            10.0,
+                            header_y + 50.0 + idx * MOVE_SLOT_ROW_STEP_CSS,
+                            max(180.0, w_css * 0.50),
+                            header_y + 82.0 + idx * MOVE_SLOT_ROW_STEP_CSS,
                         )
-                        time.sleep(0.20)
-                    for idx, mv in enumerate(clean_moves):
-                        slot_y = header_y + MOVE_SLOT_FIRST_OFFSET_CSS + idx * MOVE_SLOT_ROW_STEP_CSS
-                        if slot_y < h_css - 68.0:
-                            _cdp_select_move_at(browser, win, MOVE_SLOT_X_CSS, slot_y, mv, w_css)
+                        for idx in range(len(clean_moves))
+                    ]
+                    cur_moves = _cdp_ocr_regions(browser, win, move_boxes)
+                    moves_to_fill = [
+                        (idx, mv)
+                        for idx, mv in enumerate(clean_moves)
+                        if _normalize_calc_label(cur_moves[idx] if idx < len(cur_moves) else "")
+                        != _normalize_calc_label(mv)
+                    ]
+                    if moves_to_fill:
+                        # Ensure '변화기 보기' is checked before searching moves
+                        if not status_checked:
+                            _cdp_click(
+                                browser,
+                                max(20.0, w_css - STATUS_MOVES_CHECKBOX_RIGHT_OFFSET_CSS),
+                                header_y,
+                            )
+                            time.sleep(0.20)
+                        for idx, mv in moves_to_fill:
+                            slot_y = header_y + MOVE_SLOT_FIRST_OFFSET_CSS + idx * MOVE_SLOT_ROW_STEP_CSS
+                            if slot_y < h_css - 68.0:
+                                _cdp_select_move_at(browser, win, MOVE_SLOT_X_CSS, slot_y, mv, w_css)
                 # Scroll 공격측 back up cleanly
                 for _ in range(4):
                     _cdp_wheel(browser, w_css * 0.5, h_css * 0.45, -260.0)
@@ -380,9 +449,19 @@ def _cdp_fill_pokemon(
         if defender:
             _cdp_click(browser, w_css * EXPANDED_DEFENDER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
             time.sleep(0.30)
-            _cdp_select_pokemon_at(
-                browser, win, w_css * EXPANDED_POKEMON_SLOT_CSS[0], EXPANDED_POKEMON_SLOT_CSS[1], defender, w_css
+            cur_def_list = _cdp_ocr_regions(
+                browser, win, [(72.0, 152.0, max(180.0, w_css - 60.0), 192.0)]
             )
+            cur_def = _normalize_calc_label(cur_def_list[0] if cur_def_list else "")
+            if cur_def != _normalize_calc_label(defender):
+                _cdp_select_pokemon_at(
+                    browser,
+                    win,
+                    w_css * EXPANDED_POKEMON_SLOT_CSS[0],
+                    EXPANDED_POKEMON_SLOT_CSS[1],
+                    defender,
+                    w_css,
+                )
         if go_to_damage_tab and (attacker or defender or clean_moves):
             _cdp_click(browser, w_css * EXPANDED_DAMAGE_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
         return
