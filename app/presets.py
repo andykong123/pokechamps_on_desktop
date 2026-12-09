@@ -71,8 +71,8 @@ VIRTUAL_DISPLAY_PRESETS: dict[str, VirtualDisplayPreset] = {
 DISPLAY_MODE_VIRTUAL = "virtual_display"
 DISPLAY_MODE_MIRROR = "mirror"
 
-DEFAULT_PRESET_KEY = "high_60"
-DEFAULT_VIRTUAL_DISPLAY_KEY = "device_default"
+DEFAULT_PRESET_KEY = "wireless_60"
+DEFAULT_VIRTUAL_DISPLAY_KEY = "fhd_landscape"
 DEFAULT_APP_PACKAGE = "jp.pokemon.pokemonchampions"
 DEFAULT_WINDOW_TITLE = "Pokemon Champions PC"
 

@@ -24,9 +24,9 @@ class TestConfigManager(unittest.TestCase):
 
             self.assertEqual(mgr.last_connect_ip_port, "")
             opts = mgr.get_launch_options()
-            self.assertEqual(opts.preset, "high_60")
+            self.assertEqual(opts.preset, "wireless_60")
             self.assertEqual(opts.display_mode, DISPLAY_MODE_VIRTUAL)
-            self.assertEqual(opts.virtual_display_size, "device_default")
+            self.assertEqual(opts.virtual_display_size, "fhd_landscape")
             self.assertEqual(opts.target_app_package, "jp.pokemon.pokemonchampions")
             self.assertTrue(opts.close_app_on_exit)
             self.assertTrue(opts.turn_screen_off)
