@@ -479,6 +479,7 @@ class LauncherApp(ctk.CTk):
         self._korean_uhid_var = ctk.BooleanVar(value=True)
         self._auto_open_calc_var = ctk.BooleanVar(value=True)
         self._block_mouse_var = ctk.BooleanVar(value=True)
+        self._hwdec_var = ctk.BooleanVar(value=True)
 
         cb_font = ctk.CTkFont(family="Malgun Gothic", size=12)
 
@@ -555,6 +556,15 @@ class LauncherApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             command=self._on_option_changed,
         ).grid(row=3, column=1, sticky="w", pady=3)
+
+        ctk.CTkCheckBox(
+            grid,
+            text="하드웨어 디코딩 (자동 · 실행 직후 튕기면 해제)",
+            variable=self._hwdec_var,
+            font=cb_font,
+            text_color=TEXT_PRIMARY,
+            command=self._on_option_changed,
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=3)
 
         # Shortcut tip row
         ctk.CTkLabel(
@@ -659,6 +669,7 @@ class LauncherApp(ctk.CTk):
         self._screen_off_var.set(opts.turn_screen_off)
         self._stay_awake_var.set(opts.stay_awake)
         self._audio_var.set(opts.enable_audio)
+        self._hwdec_var.set(opts.hardware_decoding)
         self._always_on_top_var.set(opts.always_on_top)
 
         self._update_geometry_label()
@@ -683,6 +694,7 @@ class LauncherApp(ctk.CTk):
             turn_screen_off=self._screen_off_var.get(),
             stay_awake=self._stay_awake_var.get(),
             enable_audio=self._audio_var.get(),
+            hardware_decoding=self._hwdec_var.get(),
             always_on_top=self._always_on_top_var.get(),
             window_title=saved.window_title or DEFAULT_WINDOW_TITLE,
             window_x=saved.window_x,

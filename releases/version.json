@@ -1,6 +1,6 @@
 {
-  "version": "1.1.4",
+  "version": "1.1.5",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "af4c999ad5935fed40ca3a0335782982b50b21af9008a773705683123ff60815",
-  "notes": "초기 실행 시 D3D11VA 하드웨어 디코더 충돌(0xC0000094) 자동 복구(--hwdec=disabled) 및 통합창 자동 재연동 추가"
+  "sha256": "95323d701ddda84d5a31fc63ec166fc2105dd86a03f66bd55b3bee8ba8b6033d",
+  "notes": "하드웨어 디코딩(자동/해제) 체크옵션 추가 (초기 튕김 시 해제하면 --hwdec=disabled로 안정 실행)"
 }

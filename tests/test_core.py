@@ -288,6 +288,11 @@ class TestOcrHelpers(unittest.TestCase):
             ["scrcpy.exe", "-s", "192.168.45.44:5555", "--new-display=1920x1080/420", "--hwdec=disabled"],
         )
 
+        args_default = build_scrcpy_args("scrcpy.exe", LaunchOptions(hardware_decoding=True))
+        self.assertNotIn("--hwdec=disabled", args_default)
+        args_sw = build_scrcpy_args("scrcpy.exe", LaunchOptions(hardware_decoding=False))
+        self.assertIn("--hwdec=disabled", args_sw)
+
 
 if __name__ == "__main__":
     unittest.main()

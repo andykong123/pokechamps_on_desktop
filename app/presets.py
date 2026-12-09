@@ -90,6 +90,7 @@ class LaunchOptions:
     turn_screen_off: bool = True
     stay_awake: bool = True
     enable_audio: bool = True
+    hardware_decoding: bool = True
     always_on_top: bool = False
     window_title: str = DEFAULT_WINDOW_TITLE
     window_x: int | None = None
@@ -138,6 +139,9 @@ def build_scrcpy_args(
 
     args.append(f"--max-fps={preset.max_fps}")
     args.append(f"--video-bit-rate={preset.video_bit_rate}")
+
+    if not options.hardware_decoding:
+        args.append("--hwdec=disabled")
 
     # Ignore accidental right/middle/side clicks (Back/Home); Shift+click still works.
     if options.block_mouse_shortcuts:
