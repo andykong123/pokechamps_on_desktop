@@ -55,6 +55,8 @@ BOTTOM_NAV_BOTTOM_OFFSET_CSS = 32.0
 # Search modal (Pokémon Grid/List & Move List)
 SEARCH_FIRST_RESULT_CSS = (62.0, 118.0)
 MOVE_SEARCH_FIRST_RESULT_CSS = (120.0, 92.0)
+SEARCH_CLOSE_BTN_RIGHT_OFFSET_CSS = 34.0
+SEARCH_CLOSE_BTN_Y_CSS = 48.0
 MOVE_SLOT_X_CSS = 90.0
 MOVE_SLOT_FIRST_OFFSET_CSS = 68.0
 MOVE_SLOT_ROW_STEP_CSS = 38.0
@@ -171,7 +173,9 @@ def _cdp_find_moves_header_y_css(browser: object, win: object) -> float | None:
         return None
 
 
-def _cdp_select_move_at(browser: object, win: object, x_css: float, y_css: float, move_name: str) -> bool:
+def _cdp_select_move_at(
+    browser: object, win: object, x_css: float, y_css: float, move_name: str, width_css: float
+) -> bool:
     """Click a move input row, inject Korean move name via CDP, and select top result."""
     clean = move_name.strip()
     if not clean:
@@ -188,12 +192,10 @@ def _cdp_select_move_at(browser: object, win: object, x_css: float, y_css: float
     _cdp_call(browser, "Input.insertText", {"text": clean})
     time.sleep(0.35)
     _cdp_click(browser, *MOVE_SEARCH_FIRST_RESULT_CSS)
-    time.sleep(0.30)
+    time.sleep(0.28)
 
-    # Dismiss cleanly if no match (e.g. status move while '변화기 보기' is unchecked)
-    if _cdp_has_focused_input(win):
-        _cdp_escape(browser)
-        time.sleep(0.18)
+    # If '검색 결과 없음' left the modal open (e.g. status move like 방어), close × and move on
+    _cdp_dismiss_modal_if_open(browser, win, width_css)
     return True
 
 
@@ -208,6 +210,38 @@ def _cdp_has_focused_input(win: object) -> bool:
         )
     except Exception:
         return False
+
+
+def _cdp_is_search_modal_open(browser: object, win: object) -> bool:
+    """Detect whether the search modal backdrop scrim is currently visible (RGB ~115 vs ~250)."""
+    out, _ = _cdp_call(browser, "Page.captureScreenshot", {"format": "png"}, timeout=4.0)
+    if not out:
+        return False
+    try:
+        raw = base64.b64decode(json.loads(out)["data"])
+        arr = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
+        dpr = float(win.evaluate_js("window.devicePixelRatio || 1") or 1.0)
+        y1, y2 = int(4 * dpr), max(int(14 * dpr), int(4 * dpr) + 4)
+        x1, x2 = int(4 * dpr), max(int(14 * dpr), int(4 * dpr) + 4)
+        patch = arr[y1:y2, x1:x2, :]
+        return float(patch.mean()) < 185.0
+    except Exception:
+        return False
+
+
+def _cdp_dismiss_modal_if_open(browser: object, win: object, width_css: float) -> None:
+    """If the search modal scrim is still visible (e.g. '검색 결과 없음'), click its × button."""
+    if not _cdp_is_search_modal_open(browser, win):
+        return
+    _cdp_click(
+        browser,
+        max(20.0, width_css - SEARCH_CLOSE_BTN_RIGHT_OFFSET_CSS),
+        SEARCH_CLOSE_BTN_Y_CSS,
+    )
+    time.sleep(0.22)
+    if _cdp_is_search_modal_open(browser, win):
+        _cdp_escape(browser)
+        time.sleep(0.18)
 
 
 def _cdp_is_expanded_mode(browser: object, win: object) -> bool:
@@ -257,12 +291,10 @@ def _cdp_select_pokemon_at(
 
     # Click the first result card/row (works in both Grid view and List view)
     _cdp_click(browser, *SEARCH_FIRST_RESULT_CSS)
-    time.sleep(0.35)
+    time.sleep(0.32)
 
-    # If the modal input is STILL focused (e.g. 0 search results), cleanly dismiss via Escape
-    if _cdp_has_focused_input(win):
-        _cdp_escape(browser)
-        time.sleep(0.20)
+    # If the modal scrim is STILL open (e.g. 0 search results), cleanly click its × button
+    _cdp_dismiss_modal_if_open(browser, win, width_css)
     return True
 
 
@@ -319,7 +351,7 @@ def _cdp_fill_pokemon(
                     for idx, mv in enumerate(clean_moves):
                         slot_y = header_y + MOVE_SLOT_FIRST_OFFSET_CSS + idx * MOVE_SLOT_ROW_STEP_CSS
                         if slot_y < h_css - 68.0:
-                            _cdp_select_move_at(browser, win, MOVE_SLOT_X_CSS, slot_y, mv)
+                            _cdp_select_move_at(browser, win, MOVE_SLOT_X_CSS, slot_y, mv, w_css)
                 # Scroll 공격측 back up cleanly
                 for _ in range(4):
                     _cdp_wheel(browser, w_css * 0.5, h_css * 0.45, -260.0)
