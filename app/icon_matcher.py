@@ -23,7 +23,7 @@ PLAYER_ICON_H_OFFSET: tuple[float, float, float, float] = (0.018, 0.828, 0.175, 
 OPPONENT_ICON_ROI: tuple[float, float, float, float] = (0.798, 0.052, 0.868, 0.175)
 PLAYER_ICON_ROI: tuple[float, float, float, float] = (0.010, 0.830, 0.080, 0.952)
 
-_MATCH_SCALES = (0.85, 1.0, 1.18, 1.35)
+_MATCH_SCALES = (0.95, 1.15, 1.35, 1.55)
 
 
 @dataclass(frozen=True)
@@ -85,7 +85,9 @@ def _prep_query(crop: Image.Image, *, side: str) -> tuple[np.ndarray, np.ndarray
     g = rgb[:, :, 1].astype(np.int32)
     b = rgb[:, :, 2].astype(np.int32)
     if side == "opponent":
-        bg = (r > 150) & (g < 110) & (b > 70) & ((r - g) > 70)
+        # Tight blue floor (b > 95) preserves red/orange Pokémon (e.g. 라우드본, 염무왕)
+        # while still chroma-keying out the magenta HP-card background (b ~ 115-160).
+        bg = (r > 155) & (g < 110) & (b > 95) & ((r - g) > 70)
         pink = (r > 160) & (b > 110) & ((r - g) > 45)
         for y in range(h):
             xs = np.where(pink[y, : int(w * 0.45)])[0]
@@ -157,7 +159,15 @@ class PokemonIconMatcher:
                 if int(mask.sum()) < 255 * 20:
                     continue
 
-                bgr = cv2.cvtColor(rgba[:, :, :3], cv2.COLOR_RGB2BGR)
+                # Tight-crop transparent margins so wide/flat Pokémon (e.g. 라우드본)
+                # can align flush with the bottom of the 48px query at higher scales.
+                ys, xs = np.where(mask > 128)
+                y1, y2 = int(ys.min()), int(ys.max()) + 1
+                x1, x2 = int(xs.min()), int(xs.max()) + 1
+                rgba_tight = rgba[y1:y2, x1:x2]
+                mask = mask[y1:y2, x1:x2]
+
+                bgr = cv2.cvtColor(rgba_tight[:, :, :3], cv2.COLOR_RGB2BGR)
                 bgr_masked = cv2.bitwise_and(bgr, bgr, mask=mask)
                 edge = _compute_edge_map(bgr_masked)
 

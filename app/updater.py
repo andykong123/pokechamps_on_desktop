@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 VERSION_JSON_URL = (
     "https://raw.githubusercontent.com/andykong123/pokechamps_on_desktop/"
     "main/releases/version.json"

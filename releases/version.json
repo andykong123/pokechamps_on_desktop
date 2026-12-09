@@ -1,6 +1,6 @@
 {
-  "version": "1.1.2",
+  "version": "1.1.3",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "53b14ec51d0dce0ecfe6fe3737a7a7f1ae9dfc06c43d52e930eb13d1337e6edf",
-  "notes": "한글 경로 자동 업데이트 수정, 배너 버튼 잘림 및 컴팩트 창 크기 개선"
+  "sha256": "077363d4e320faa43ed089e5028c106d1fc9c80c4e7e08c64e79cb81b75f8079",
+  "notes": "메가염무왕 등 신규 메가진화 48종 아이콘 DB 추가(총 320종/메가 84종) 및 붉은색·가로형 포켓몬 스캔 정확도 대폭 개선"
 }
