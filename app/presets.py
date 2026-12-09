@@ -113,6 +113,8 @@ def build_scrcpy_args(
         if tcpip_target:
             args.append(f"--tcpip={tcpip_target}")
         else:
+            if serial:
+                args.extend(["-s", serial])
             args.append("--tcpip")
     elif serial:
         args.extend(["-s", serial])

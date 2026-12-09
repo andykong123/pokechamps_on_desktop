@@ -188,6 +188,19 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
         self.assertNotIn("--turn-screen-off", cmd)
         self.assertNotIn("--stay-awake", cmd)
 
+    def test_usb_to_tcpip_passes_serial_with_bare_tcpip(self) -> None:
+        opts = LaunchOptions()
+        cmd = build_scrcpy_args(
+            "bin\\scrcpy.exe",
+            opts,
+            serial="R5KL308FPGH",
+            tcpip_mode=True,
+            tcpip_target=None,
+        )
+        self.assertIn("-s", cmd)
+        self.assertIn("R5KL308FPGH", cmd)
+        self.assertIn("--tcpip", cmd)
+
 
 class TestWin32Helper(unittest.TestCase):
     def test_input_struct_size_matches_win32_abi(self) -> None:

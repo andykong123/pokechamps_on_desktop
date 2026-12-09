@@ -872,14 +872,21 @@ class LauncherApp(ctk.CTk):
         options = self._collect_launch_options()
         self.config_mgr.update_launch_options(options)
 
-        has_usb_device = any(
-            d.is_ready and d.connection_type == "유선" for d in self._devices
+        selected = self._get_selected_device()
+        usb_device = (
+            selected
+            if (selected and selected.is_ready and selected.connection_type == "유선")
+            else next(
+                (d for d in self._devices if d.is_ready and d.connection_type == "유선"),
+                None,
+            )
         )
         saved_ip = self._connect_ip_entry.get().strip() or self.config_mgr.last_connect_ip_port
-        tcpip_target = None if has_usb_device else (saved_ip or None)
+        tcpip_target = None if usb_device is not None else (saved_ip or None)
 
         ok, msg = self.device_mgr.launch_scrcpy(
             options,
+            serial=usb_device.serial if usb_device is not None else None,
             tcpip_mode=True,
             tcpip_target=tcpip_target,
         )
