@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "1.1.7"
+APP_VERSION = "1.1.8"
 VERSION_JSON_URL = (
     "https://raw.githubusercontent.com/andykong123/pokechamps_on_desktop/"
     "main/releases/version.json"
@@ -207,13 +207,10 @@ if ($copied) {{
     ps_script.write_text(script_body, encoding="utf-8-sig")
 
     try:
-        flags = 0
-        if sys.platform == "win32":
-            flags = (
-                subprocess.CREATE_NO_WINDOW
-                | subprocess.DETACHED_PROCESS
-                | subprocess.CREATE_NEW_PROCESS_GROUP
-            )
+        # IMPORTANT: Never combine CREATE_NO_WINDOW with DETACHED_PROCESS —
+        # on Windows GUI (pythonw / PyInstaller --windowed) apps, combining them
+        # causes powershell.exe to exit immediately with rc=0 without running the script!
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         subprocess.Popen(
             [
                 "powershell",

@@ -1,6 +1,6 @@
 {
-  "version": "1.1.7",
+  "version": "1.1.8",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "a215ef5407f6891080fc61b8cb8044d7809abce9e4535200a06e24f6390ec5d0",
-  "notes": "고해상도 네이티브 HiDPI 앱 아이콘(작업표시줄·타이틀바 선명도 개선) 및 실행 중 자동 잠금 방지 6시간 확장"
+  "sha256": "3e66058917ff7986f4a3ca94ca7717769034200cff4e07a0f2bd6ce4d9d68597",
+  "notes": "자동 업데이트 실행 시 DETACHED_PROCESS 충돌 버그 수정 (교체 및 자동 재실행 완전 정상화)"
 }
