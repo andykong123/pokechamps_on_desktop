@@ -66,6 +66,16 @@ MOVE_SLOT_FIRST_OFFSET_CSS = 68.0
 MOVE_SLOT_ROW_STEP_CSS = 38.0
 STATUS_MOVES_CHECKBOX_RIGHT_OFFSET_CSS = 95.0
 
+# Built-in '샘플 저장' / '불러오기' buttons on 공격측
+EXPANDED_SAMPLE_SAVE_RIGHT_OFFSET_CSS = 140.0
+EXPANDED_SAMPLE_LOAD_RIGHT_OFFSET_CSS = 95.0
+EXPANDED_SAMPLE_BTN_Y_CSS = 128.0
+COMPACT_SAMPLE_SAVE_RIGHT_OFFSET_CSS = 140.0
+COMPACT_SAMPLE_LOAD_RIGHT_OFFSET_CSS = 95.0
+COMPACT_SAMPLE_BTN_Y_CSS = 85.0
+SAMPLE_LOAD_SEARCH_CSS = (140.0, 115.0)
+SAMPLE_LOAD_FIRST_ROW_CSS = (160.0, 212.0)
+
 
 def _cdp_call(
     browser: object,
@@ -196,6 +206,213 @@ def _normalize_calc_label(text: str) -> str:
         return ""
     base = text.split("(", 1)[0]
     return re.sub(r"\s+", "", base).strip()
+
+
+def _cdp_eval_js(browser: object, expr: str, *, timeout: float = 4.0) -> object:
+    """Evaluate a JS expression in WebView2 via CDP Runtime.evaluate and return its value."""
+    res, err = _cdp_call(
+        browser,
+        "Runtime.evaluate",
+        {"expression": expr, "returnByValue": True, "awaitPromise": True},
+        timeout=timeout,
+    )
+    if err or not res:
+        return None
+    try:
+        data = json.loads(res)
+        return data.get("result", {}).get("value")
+    except Exception:
+        return None
+
+
+def _decode_flutter_pref_json(raw: object) -> dict | None:
+    """Decode a Flutter web shared_preferences JSON string (often double-JSON-encoded)."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        first = json.loads(raw)
+        if isinstance(first, str):
+            second = json.loads(first)
+            return second if isinstance(second, dict) else None
+        return first if isinstance(first, dict) else None
+    except Exception:
+        return None
+
+
+def _read_calc_session(browser: object) -> dict | None:
+    """Read live attacker/defender state from damage-calc.com's localStorage."""
+    raw = _cdp_eval_js(browser, "localStorage.getItem('flutter.calcSessionV1')")
+    return _decode_flutter_pref_json(raw)
+
+
+def _read_saved_samples(browser: object) -> list[dict]:
+    """Read saved Pokémon samples from damage-calc.com's localStorage."""
+    raw = _cdp_eval_js(browser, "localStorage.getItem('flutter.pokemon_samples')")
+    data = _decode_flutter_pref_json(raw)
+    if not data:
+        return []
+    samples = data.get("samples")
+    return samples if isinstance(samples, list) else []
+
+
+def find_saved_sample_for_pokemon(samples: list[dict], korean_name: str) -> dict | None:
+    """Return the newest saved sample matching korean_name (by state.pokemonNameKo or name)."""
+    target = _normalize_calc_label(korean_name)
+    if not target:
+        return None
+    matched: dict | None = None
+    for sample in samples:
+        if not isinstance(sample, dict):
+            continue
+        state = sample.get("state")
+        st_ko = (
+            _normalize_calc_label(str(state.get("pokemonNameKo", "")))
+            if isinstance(state, dict)
+            else ""
+        )
+        s_name = _normalize_calc_label(str(sample.get("name", "")))
+        if st_ko == target or s_name == target:
+            matched = sample
+    return matched
+
+
+def _attacker_matches_sample(cur_attacker: dict | None, sample: dict) -> bool:
+    """Return True if the live attacker state already matches the saved sample build."""
+    if not isinstance(cur_attacker, dict):
+        return False
+    saved_state = sample.get("state")
+    if not isinstance(saved_state, dict):
+        return False
+    for key in ("pokemonNameKo", "selectedAbility", "selectedItem", "ev", "nature", "moves"):
+        if cur_attacker.get(key) != saved_state.get(key):
+            return False
+    return True
+
+
+def _dedupe_saved_samples_in_storage(browser: object, target_ko: str) -> None:
+    """Keep only the newest saved sample per Pokémon in localStorage for tidy persistence."""
+    target = _normalize_calc_label(target_ko)
+    if not target:
+        return
+    raw = _cdp_eval_js(browser, "localStorage.getItem('flutter.pokemon_samples')")
+    data = _decode_flutter_pref_json(raw)
+    if not data or not isinstance(data.get("samples"), list):
+        return
+    samples = data["samples"]
+    match_indices = []
+    for idx, sample in enumerate(samples):
+        if not isinstance(sample, dict):
+            continue
+        state = sample.get("state")
+        st_ko = (
+            _normalize_calc_label(str(state.get("pokemonNameKo", "")))
+            if isinstance(state, dict)
+            else ""
+        )
+        s_name = _normalize_calc_label(str(sample.get("name", "")))
+        if st_ko == target or s_name == target:
+            match_indices.append(idx)
+    if len(match_indices) <= 1:
+        return
+    # Keep only the last (newest) matching entry
+    drop = set(match_indices[:-1])
+    data["samples"] = [s for i, s in enumerate(samples) if i not in drop]
+    encoded = json.dumps(json.dumps(data, ensure_ascii=False), ensure_ascii=False)
+    _cdp_eval_js(
+        browser,
+        f"localStorage.setItem('flutter.pokemon_samples', {json.dumps(encoded)})",
+    )
+
+
+def _cdp_save_current_attacker(browser: object, win: object) -> tuple[bool, str]:
+    """Save the current attacker build via damage-calc.com's built-in '샘플 저장'."""
+    try:
+        dims = win.evaluate_js("[window.innerWidth, window.innerHeight]")
+        w_css = float(dims[0]) if dims and dims[0] else float(DEFAULT_CALC_WIDTH)
+        h_css = float(dims[1]) if dims and dims[1] else 760.0
+    except Exception:
+        w_css = float(DEFAULT_CALC_WIDTH)
+        h_css = 760.0
+
+    session = _read_calc_session(browser)
+    attacker_state = session.get("attacker") if isinstance(session, dict) else None
+    ko_name = (
+        str(attacker_state.get("pokemonNameKo", "")).strip()
+        if isinstance(attacker_state, dict)
+        else ""
+    )
+
+    # Ensure bottom nav is on '계산기'
+    _cdp_click(browser, w_css * BOTTOM_NAV_CALC_X_RATIO, max(60.0, h_css - BOTTOM_NAV_BOTTOM_OFFSET_CSS))
+    time.sleep(0.22)
+
+    expanded = _cdp_is_expanded_mode(browser, win)
+    if expanded:
+        _cdp_click(browser, w_css * EXPANDED_ATTACKER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
+        time.sleep(0.25)
+        for _ in range(3):
+            _cdp_wheel(browser, w_css * 0.5, h_css * 0.45, -300.0)
+            time.sleep(0.03)
+        time.sleep(0.10)
+        save_x = max(20.0, w_css - EXPANDED_SAMPLE_SAVE_RIGHT_OFFSET_CSS)
+        save_y = EXPANDED_SAMPLE_BTN_Y_CSS
+    else:
+        save_x = max(20.0, w_css - COMPACT_SAMPLE_SAVE_RIGHT_OFFSET_CSS)
+        save_y = COMPACT_SAMPLE_BTN_Y_CSS
+
+    _cdp_click(browser, save_x, save_y)
+    time.sleep(0.45)
+
+    # Click '저장' in the centered Material 3 dialog
+    confirm_x = min(w_css - 24.0, w_css * 0.5 + 112.0)
+    confirm_y = min(h_css - 24.0, h_css * 0.5 + 104.0)
+    _cdp_click(browser, confirm_x, confirm_y)
+    time.sleep(0.45)
+
+    if ko_name:
+        _dedupe_saved_samples_in_storage(browser, ko_name)
+    return (True, ko_name or "포켓몬")
+
+
+def _cdp_load_saved_sample(
+    browser: object,
+    win: object,
+    sample_name: str,
+    expected_ko: str,
+    w_css: float,
+    *,
+    expanded: bool,
+) -> bool:
+    """Open '불러오기', search for sample_name, and click the matching saved build."""
+    load_x = max(
+        20.0,
+        w_css - (EXPANDED_SAMPLE_LOAD_RIGHT_OFFSET_CSS if expanded else COMPACT_SAMPLE_LOAD_RIGHT_OFFSET_CSS),
+    )
+    load_y = EXPANDED_SAMPLE_BTN_Y_CSS if expanded else COMPACT_SAMPLE_BTN_Y_CSS
+    _cdp_click(browser, load_x, load_y)
+    time.sleep(0.45)
+
+    # Focus '샘플 검색' box and type the saved sample name
+    _cdp_click(browser, *SAMPLE_LOAD_SEARCH_CSS)
+    time.sleep(0.20)
+    _cdp_call(browser, "Input.insertText", {"text": sample_name})
+    time.sleep(0.35)
+
+    # Click the first matching sample row under '파티 없음'
+    _cdp_click(browser, *SAMPLE_LOAD_FIRST_ROW_CSS)
+    time.sleep(0.35)
+
+    _cdp_dismiss_modal_if_open(browser, win, w_css)
+
+    # Verify the loaded attacker matches expected_ko
+    after = _read_calc_session(browser)
+    after_atk = after.get("attacker") if isinstance(after, dict) else None
+    loaded_ko = (
+        _normalize_calc_label(str(after_atk.get("pokemonNameKo", "")))
+        if isinstance(after_atk, dict)
+        else ""
+    )
+    return loaded_ko == _normalize_calc_label(expected_ko)
 
 
 def _cdp_ocr_regions(
@@ -383,6 +600,14 @@ def _cdp_fill_pokemon(
     expanded = _cdp_is_expanded_mode(browser, win)
     clean_moves = [m.strip() for m in (moves or []) if m and m.strip()][:4]
 
+    session = _read_calc_session(browser)
+    cur_atk_state = session.get("attacker") if isinstance(session, dict) else None
+    cur_def_state = session.get("defender") if isinstance(session, dict) else None
+    saved_samples = _read_saved_samples(browser) if attacker else []
+    saved_atk_sample = (
+        find_saved_sample_for_pokemon(saved_samples, attacker) if attacker else None
+    )
+
     if expanded:
         if attacker or clean_moves:
             _cdp_click(browser, w_css * EXPANDED_ATTACKER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
@@ -392,11 +617,33 @@ def _cdp_fill_pokemon(
                 _cdp_wheel(browser, w_css * 0.5, h_css * 0.45, -300.0)
                 time.sleep(0.04)
             time.sleep(0.12)
-            if attacker:
-                cur_atk_list = _cdp_ocr_regions(
-                    browser, win, [(72.0, 152.0, max(180.0, w_css - 60.0), 192.0)]
+
+            loaded_from_sample = False
+            if attacker and saved_atk_sample is not None:
+                if _attacker_matches_sample(cur_atk_state, saved_atk_sample):
+                    loaded_from_sample = True
+                else:
+                    sample_label = str(saved_atk_sample.get("name", "")).strip() or attacker
+                    loaded_from_sample = _cdp_load_saved_sample(
+                        browser,
+                        win,
+                        sample_label,
+                        attacker,
+                        w_css,
+                        expanded=True,
+                    )
+
+            if attacker and not loaded_from_sample:
+                cur_atk = (
+                    _normalize_calc_label(str(cur_atk_state.get("pokemonNameKo", "")))
+                    if isinstance(cur_atk_state, dict)
+                    else ""
                 )
-                cur_atk = _normalize_calc_label(cur_atk_list[0] if cur_atk_list else "")
+                if not cur_atk:
+                    cur_atk_list = _cdp_ocr_regions(
+                        browser, win, [(72.0, 152.0, max(180.0, w_css - 60.0), 192.0)]
+                    )
+                    cur_atk = _normalize_calc_label(cur_atk_list[0] if cur_atk_list else "")
                 if cur_atk != _normalize_calc_label(attacker):
                     _cdp_select_pokemon_at(
                         browser,
@@ -406,7 +653,7 @@ def _cdp_fill_pokemon(
                         attacker,
                         w_css,
                     )
-            if clean_moves:
+            if clean_moves and not loaded_from_sample:
                 for _ in range(4):
                     _cdp_wheel(browser, w_css * 0.5, h_css * 0.5, 220.0)
                     time.sleep(0.06)
@@ -449,10 +696,16 @@ def _cdp_fill_pokemon(
         if defender:
             _cdp_click(browser, w_css * EXPANDED_DEFENDER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
             time.sleep(0.30)
-            cur_def_list = _cdp_ocr_regions(
-                browser, win, [(72.0, 152.0, max(180.0, w_css - 60.0), 192.0)]
+            cur_def = (
+                _normalize_calc_label(str(cur_def_state.get("pokemonNameKo", "")))
+                if isinstance(cur_def_state, dict)
+                else ""
             )
-            cur_def = _normalize_calc_label(cur_def_list[0] if cur_def_list else "")
+            if not cur_def:
+                cur_def_list = _cdp_ocr_regions(
+                    browser, win, [(72.0, 152.0, max(180.0, w_css - 60.0), 192.0)]
+                )
+                cur_def = _normalize_calc_label(cur_def_list[0] if cur_def_list else "")
             if cur_def != _normalize_calc_label(defender):
                 _cdp_select_pokemon_at(
                     browser,
@@ -472,9 +725,24 @@ def _cdp_fill_pokemon(
             browser, win, w_css * COMPACT_DEFENDER_SLOT_CSS[0], COMPACT_DEFENDER_SLOT_CSS[1], defender, w_css
         )
     if attacker:
-        _cdp_select_pokemon_at(
-            browser, win, w_css * COMPACT_ATTACKER_SLOT_CSS[0], COMPACT_ATTACKER_SLOT_CSS[1], attacker, w_css
-        )
+        loaded_compact = False
+        if saved_atk_sample is not None:
+            if _attacker_matches_sample(cur_atk_state, saved_atk_sample):
+                loaded_compact = True
+            else:
+                sample_label = str(saved_atk_sample.get("name", "")).strip() or attacker
+                loaded_compact = _cdp_load_saved_sample(
+                    browser,
+                    win,
+                    sample_label,
+                    attacker,
+                    w_css,
+                    expanded=False,
+                )
+        if not loaded_compact:
+            _cdp_select_pokemon_at(
+                browser, win, w_css * COMPACT_ATTACKER_SLOT_CSS[0], COMPACT_ATTACKER_SLOT_CSS[1], attacker, w_css
+            )
 
 
 def run_calc_overlay_process() -> None:
@@ -539,6 +807,20 @@ def run_calc_overlay_process() -> None:
                     )
                 except Exception:
                     pass
+            elif msg.get("cmd") == "save_attacker":
+                try:
+                    ok, saved_name = _cdp_save_current_attacker(browser, window)
+                    sys.stdout.write(
+                        json.dumps({"event": "saved", "ok": ok, "name": saved_name}, ensure_ascii=False)
+                        + "\n"
+                    )
+                    sys.stdout.flush()
+                except Exception:
+                    sys.stdout.write(
+                        json.dumps({"event": "saved", "ok": False, "name": ""}, ensure_ascii=False)
+                        + "\n"
+                    )
+                    sys.stdout.flush()
 
     webview.start(
         _stdin_command_loop,
@@ -559,9 +841,14 @@ def _build_overlay_launch_cmd() -> list[str]:
 class DamageCalcOverlay:
     """Manages a frameless WebView2 panel flush-docked to the scrcpy game window."""
 
-    def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        on_log: Callable[[str], None] | None = None,
+        on_save_result: Callable[[bool, str], None] | None = None,
+    ) -> None:
         self._on_log = on_log
-        self._proc: subprocess.Popen[bytes] | None = None
+        self._on_save_result = on_save_result
+        self._proc: subprocess.Popen[str] | None = None
         self._hwnd: int = 0
         self._visible: bool = False
         self._launched_at: float = 0.0
@@ -616,13 +903,19 @@ class DamageCalcOverlay:
             self._proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
                 encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 creationflags=creationflags,
             )
+            threading.Thread(
+                target=self._watch_stdout,
+                args=(self._proc,),
+                daemon=True,
+            ).start()
         except OSError as exc:
             self._log(f"[오류] WebView2 패널 실행 실패: {exc}")
             return False
@@ -642,6 +935,37 @@ class DamageCalcOverlay:
             set_window_opacity(self._hwnd, pct)
         self._log(f"[계산기] 패널 투명도: {pct}%")
         return pct
+
+    def _watch_stdout(self, proc: subprocess.Popen[str]) -> None:
+        """Read JSON event lines emitted by the WebView2 child process."""
+        if proc.stdout is None:
+            return
+        try:
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("event") == "saved" and self._on_save_result:
+                    self._on_save_result(bool(ev.get("ok")), str(ev.get("name", "")))
+        except OSError:
+            pass
+
+    def send_save_attacker_command(self) -> bool:
+        """Ask the WebView2 child process to save the current attacker build via '샘플 저장'."""
+        if not self._visible or not self._is_process_alive() or self._proc is None:
+            return False
+        if self._proc.stdin is None:
+            return False
+        try:
+            self._proc.stdin.write(json.dumps({"cmd": "save_attacker"}) + "\n")
+            self._proc.stdin.flush()
+            return True
+        except OSError:
+            return False
 
     def send_fill_command(
         self,

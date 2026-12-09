@@ -1,6 +1,6 @@
 {
-  "version": "1.1.8",
+  "version": "1.1.9",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "3e66058917ff7986f4a3ca94ca7717769034200cff4e07a0f2bd6ce4d9d68597",
-  "notes": "자동 업데이트 실행 시 DETACHED_PROCESS 충돌 버그 수정 (교체 및 자동 재실행 완전 정상화)"
+  "sha256": "c8826ad1ccfce4562332db93f7d96a90a7f8d730d6685b83ede20d5219d4e5dc",
+  "notes": "통합창 '포켓몬 저장' 버튼 추가 (공격측 특성·성격·도구·노력치·기술 빌드 로컬 저장 및 스캔 시 자동 불러오기)"
 }

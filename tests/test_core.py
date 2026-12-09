@@ -312,6 +312,30 @@ class TestOcrHelpers(unittest.TestCase):
         self.assertNotIn("TCL_LIBRARY", cleaned)
         self.assertEqual(cleaned["PATH"], r"C:\Windows\System32")
 
+    def test_saved_sample_lookup_and_pref_decode(self) -> None:
+        import json
+        from app.calc_overlay import (
+            _attacker_matches_sample,
+            _decode_flutter_pref_json,
+            find_saved_sample_for_pokemon,
+        )
+
+        payload = {"version": 2, "samples": [{"id": "1", "name": "메가염무왕", "state": {"pokemonNameKo": "메가염무왕", "ev": {"hp": 4}}}]}
+        double_encoded = json.dumps(json.dumps(payload, ensure_ascii=False), ensure_ascii=False)
+        decoded = _decode_flutter_pref_json(double_encoded)
+        self.assertIsNotNone(decoded)
+        self.assertEqual(len(decoded["samples"]), 1)
+
+        samples = [
+            {"id": "old", "name": "메가염무왕", "state": {"pokemonNameKo": "메가염무왕", "selectedItem": None}},
+            {"id": "new", "name": "메가염무왕", "state": {"pokemonNameKo": "메가염무왕", "selectedItem": "Life Orb", "ev": {"attack": 252}}},
+        ]
+        found = find_saved_sample_for_pokemon(samples, "메가 염무왕")
+        self.assertIsNotNone(found)
+        self.assertEqual(found["id"], "new")
+        self.assertTrue(_attacker_matches_sample({"pokemonNameKo": "메가염무왕", "selectedItem": "Life Orb", "ev": {"attack": 252}}, found))
+        self.assertFalse(_attacker_matches_sample({"pokemonNameKo": "메가염무왕", "selectedItem": None, "ev": {"attack": 0}}, found))
+
 
 if __name__ == "__main__":
     unittest.main()

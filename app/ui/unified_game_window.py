@@ -66,7 +66,10 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         self._scan_in_flight = False
         self._closed = False
 
-        self._calc_overlay = DamageCalcOverlay(on_log=on_log)
+        self._calc_overlay = DamageCalcOverlay(
+            on_log=on_log,
+            on_save_result=self._on_save_pokemon_result,
+        )
         self._icon_matcher = PokemonIconMatcher()
         self._species_names: list[str] = []
 
@@ -150,6 +153,19 @@ class UnifiedGameWindow(ctk.CTkToplevel):
             command=self._toggle_calc_pane,
         )
         self._calc_btn.pack(side="right", padx=(4, 10), pady=6)
+
+        self._save_btn = ctk.CTkButton(
+            top_bar,
+            text="포켓몬 저장",
+            width=84,
+            height=26,
+            corner_radius=6,
+            fg_color="#059669",
+            hover_color="#047857",
+            font=btn_font,
+            command=self._trigger_save_pokemon,
+        )
+        self._save_btn.pack(side="right", padx=4, pady=6)
 
         self._scan_btn = ctk.CTkButton(
             top_bar,
@@ -319,6 +335,51 @@ class UnifiedGameWindow(ctk.CTkToplevel):
             return raw_name
         close = difflib.get_close_matches(raw_name, self._species_names, n=1, cutoff=0.78)
         return close[0] if close else ""
+
+    def _trigger_save_pokemon(self) -> None:
+        if self._closed:
+            return
+        if not self._calc_visible:
+            if self._on_log:
+                self._on_log("[포켓몬 저장] 데미지 계산기가 열려 있어야 저장할 수 있습니다.")
+            return
+        self._save_btn.configure(state="disabled", text="저장 중...")
+        ok = self._calc_overlay.send_save_attacker_command()
+        if not ok:
+            self._save_btn.configure(state="normal", text="포켓몬 저장")
+            if self._on_log:
+                self._on_log("[포켓몬 저장] 계산기 패널이 아직 준비되지 않았습니다.")
+
+    def _on_save_pokemon_result(self, ok: bool, pokemon_name: str) -> None:
+        def _ui() -> None:
+            if self._closed:
+                return
+            if ok:
+                label = pokemon_name or "포켓몬"
+                self._save_btn.configure(
+                    state="normal", text="저장됨 ✓", fg_color="#10B981"
+                )
+                if self._on_log:
+                    self._on_log(
+                        f"[포켓몬 저장] '{label}' 빌드 저장 완료 (다음 스캔 시 자동 불러오기)"
+                    )
+                self.after(
+                    2000,
+                    lambda: (
+                        self._save_btn.configure(text="포켓몬 저장", fg_color="#059669")
+                        if not self._closed
+                        else None
+                    ),
+                )
+            else:
+                self._save_btn.configure(state="normal", text="포켓몬 저장")
+                if self._on_log:
+                    self._on_log("[포켓몬 저장] 저장에 실패했습니다. 계산기 상태를 확인해 주세요.")
+
+        try:
+            self.after(0, _ui)
+        except Exception:
+            pass
 
     def _trigger_scan(self) -> None:
         if self._scan_in_flight:
