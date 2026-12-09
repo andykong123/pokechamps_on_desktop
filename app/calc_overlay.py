@@ -48,10 +48,16 @@ EXPANDED_DEFENDER_TAB_X_RATIO = 0.375
 EXPANDED_DAMAGE_TAB_X_RATIO = 0.625
 EXPANDED_POKEMON_SLOT_CSS = (0.45, 172.0)   # (x_ratio, y_css_px)
 
-# Search modal (hits first result in both Grid view and List view)
+# Bottom navigation bar ('계산기' tab)
+BOTTOM_NAV_CALC_X_RATIO = 0.115
+BOTTOM_NAV_BOTTOM_OFFSET_CSS = 32.0
+
+# Search modal (Pokémon Grid/List & Move List)
 SEARCH_FIRST_RESULT_CSS = (62.0, 118.0)
-SEARCH_CLOSE_BTN_RIGHT_OFFSET_CSS = 34.0
-SEARCH_CLOSE_BTN_Y_CSS = 48.0
+MOVE_SEARCH_FIRST_RESULT_CSS = (120.0, 92.0)
+MOVE_SLOT_X_CSS = 90.0
+MOVE_SLOT_FIRST_OFFSET_CSS = 68.0
+MOVE_SLOT_ROW_STEP_CSS = 38.0
 
 
 def _cdp_call(
@@ -125,6 +131,70 @@ def _cdp_escape(browser: object) -> None:
             "Input.dispatchKeyEvent",
             {"type": ev_type, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27},
         )
+
+
+def _cdp_wheel(browser: object, x_css: float, y_css: float, delta_y: float) -> None:
+    """Dispatch a mouseWheel scroll event inside WebView2 without moving the OS cursor."""
+    _cdp_call(
+        browser,
+        "Input.dispatchMouseEvent",
+        {
+            "type": "mouseWheel",
+            "x": float(x_css),
+            "y": float(y_css),
+            "deltaX": 0.0,
+            "deltaY": float(delta_y),
+        },
+    )
+
+
+def _cdp_find_moves_header_y_css(browser: object, win: object) -> float | None:
+    """Locate the crimson '기술' section header Y (in CSS px) inside the scrolled 공격측 tab."""
+    out, _ = _cdp_call(browser, "Page.captureScreenshot", {"format": "png"}, timeout=4.0)
+    if not out:
+        return None
+    try:
+        raw = base64.b64decode(json.loads(out)["data"])
+        arr = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
+        dpr = float(win.evaluate_js("window.devicePixelRatio || 1") or 1.0)
+        y0 = int(120 * dpr)
+        y1 = max(y0 + 10, arr.shape[0] - int(80 * dpr))
+        x0 = int(8 * dpr)
+        x1 = min(arr.shape[1], int(55 * dpr))
+        sub = arr[y0:y1, x0:x1, :]
+        red = (sub[:, :, 0] > 180) & (sub[:, :, 1] < 95) & (sub[:, :, 2] < 95)
+        ys = np.where(red.any(axis=1))[0]
+        if len(ys) < 3:
+            return None
+        return (y0 + float(ys[-1])) / dpr - 6.0
+    except Exception:
+        return None
+
+
+def _cdp_select_move_at(browser: object, win: object, x_css: float, y_css: float, move_name: str) -> bool:
+    """Click a move input row, inject Korean move name via CDP, and select top result."""
+    clean = move_name.strip()
+    if not clean:
+        return False
+
+    _cdp_click(browser, x_css, y_css)
+    time.sleep(0.32)
+    if not _cdp_has_focused_input(win):
+        _cdp_click(browser, x_css, y_css)
+        time.sleep(0.32)
+    if not _cdp_has_focused_input(win):
+        return False
+
+    _cdp_call(browser, "Input.insertText", {"text": clean})
+    time.sleep(0.35)
+    _cdp_click(browser, *MOVE_SEARCH_FIRST_RESULT_CSS)
+    time.sleep(0.30)
+
+    # Dismiss cleanly if no match (e.g. status move while '변화기 보기' is unchecked)
+    if _cdp_has_focused_input(win):
+        _cdp_escape(browser)
+        time.sleep(0.18)
+    return True
 
 
 def _cdp_has_focused_input(win: object) -> bool:
@@ -202,30 +272,65 @@ def _cdp_fill_pokemon(
     *,
     attacker: str = "",
     defender: str = "",
+    moves: list[str] | None = None,
     go_to_damage_tab: bool = True,
 ) -> None:
-    """Fill attacker & defender directly inside WebView2 with zero OS mouse/clipboard use."""
+    """Fill attacker, optional 4 moves, & defender directly inside WebView2 via CDP."""
     try:
         dims = win.evaluate_js("[window.innerWidth, window.innerHeight]")
         w_css = float(dims[0]) if dims and dims[0] else float(DEFAULT_CALC_WIDTH)
+        h_css = float(dims[1]) if dims and dims[1] else 760.0
     except Exception:
         w_css = float(DEFAULT_CALC_WIDTH)
+        h_css = 760.0
+
+    # 0) Ensure bottom navigation bar is on the '계산기' tab (in case user was on 도감/파티)
+    _cdp_click(browser, w_css * BOTTOM_NAV_CALC_X_RATIO, max(60.0, h_css - BOTTOM_NAV_BOTTOM_OFFSET_CSS))
+    time.sleep(0.25)
 
     expanded = _cdp_is_expanded_mode(browser, win)
+    clean_moves = [m.strip() for m in (moves or []) if m and m.strip()][:4]
+
     if expanded:
-        if attacker:
+        if attacker or clean_moves:
             _cdp_click(browser, w_css * EXPANDED_ATTACKER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
-            time.sleep(0.30)
-            _cdp_select_pokemon_at(
-                browser, win, w_css * EXPANDED_POKEMON_SLOT_CSS[0], EXPANDED_POKEMON_SLOT_CSS[1], attacker, w_css
-            )
+            time.sleep(0.28)
+            # Scroll to top first in case 공격측 was left scrolled down previously
+            for _ in range(3):
+                _cdp_wheel(browser, w_css * 0.5, h_css * 0.45, -300.0)
+                time.sleep(0.04)
+            time.sleep(0.12)
+            if attacker:
+                _cdp_select_pokemon_at(
+                    browser,
+                    win,
+                    w_css * EXPANDED_POKEMON_SLOT_CSS[0],
+                    EXPANDED_POKEMON_SLOT_CSS[1],
+                    attacker,
+                    w_css,
+                )
+            if clean_moves:
+                for _ in range(4):
+                    _cdp_wheel(browser, w_css * 0.5, h_css * 0.5, 220.0)
+                    time.sleep(0.06)
+                time.sleep(0.28)
+                header_y = _cdp_find_moves_header_y_css(browser, win)
+                if header_y is not None:
+                    for idx, mv in enumerate(clean_moves):
+                        slot_y = header_y + MOVE_SLOT_FIRST_OFFSET_CSS + idx * MOVE_SLOT_ROW_STEP_CSS
+                        if slot_y < h_css - 68.0:
+                            _cdp_select_move_at(browser, win, MOVE_SLOT_X_CSS, slot_y, mv)
+                # Scroll 공격측 back up cleanly
+                for _ in range(4):
+                    _cdp_wheel(browser, w_css * 0.5, h_css * 0.45, -260.0)
+                    time.sleep(0.04)
         if defender:
             _cdp_click(browser, w_css * EXPANDED_DEFENDER_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
             time.sleep(0.30)
             _cdp_select_pokemon_at(
                 browser, win, w_css * EXPANDED_POKEMON_SLOT_CSS[0], EXPANDED_POKEMON_SLOT_CSS[1], defender, w_css
             )
-        if go_to_damage_tab and (attacker or defender):
+        if go_to_damage_tab and (attacker or defender or clean_moves):
             _cdp_click(browser, w_css * EXPANDED_DAMAGE_TAB_X_RATIO, EXPANDED_TAB_Y_CSS)
         return
 
@@ -290,11 +395,14 @@ def run_calc_overlay_process() -> None:
                 continue
             if msg.get("cmd") == "fill":
                 try:
+                    raw_moves = msg.get("moves")
+                    moves_list = [str(m) for m in raw_moves] if isinstance(raw_moves, list) else []
                     _cdp_fill_pokemon(
                         browser,
                         window,
                         attacker=str(msg.get("attacker", "")),
                         defender=str(msg.get("defender", "")),
+                        moves=moves_list,
                         go_to_damage_tab=bool(msg.get("go_to_damage", True)),
                     )
                 except Exception:
@@ -408,6 +516,7 @@ class DamageCalcOverlay:
         *,
         attacker: str = "",
         defender: str = "",
+        moves: list[str] | None = None,
         go_to_damage_tab: bool = True,
     ) -> bool:
         """Send a zero-mouse, zero-clipboard CDP fill command to the WebView2 child process."""
@@ -420,6 +529,7 @@ class DamageCalcOverlay:
                 "cmd": "fill",
                 "attacker": attacker.strip(),
                 "defender": defender.strip(),
+                "moves": [m.strip() for m in (moves or []) if m and m.strip()][:4],
                 "go_to_damage": go_to_damage_tab,
             },
             ensure_ascii=False,

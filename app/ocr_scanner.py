@@ -18,8 +18,9 @@ DEFAULT_PLAYER_ROI: list[float] = [0.050, 0.855, 0.175, 0.915]
 _HANGUL_TOKEN_RE = re.compile(r"[가-힣]+")
 
 _PS_OCR_SCRIPT = r"""
-param([string[]]$Paths)
+param([Parameter(ValueFromRemainingArguments=$true)][string[]]$Paths)
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime] | Out-Null
 [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null

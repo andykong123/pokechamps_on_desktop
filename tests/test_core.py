@@ -223,6 +223,16 @@ class TestOcrHelpers(unittest.TestCase):
         self.assertIn("메가갑주무사", names)
         self.assertIn("브리두라스", names)
 
+    def test_move_dictionary_and_fuzzy_matching(self) -> None:
+        from app.move_scanner import load_korean_moves, match_korean_move_name
+
+        moves = load_korean_moves()
+        self.assertGreaterEqual(len(moves), 900)
+        self.assertEqual(match_korean_move_name("와일드볼트"), "와일드볼트")
+        self.assertEqual(match_korean_move_name("와일드믈트"), "와일드볼트")
+        self.assertEqual(match_korean_move_name("및의장막"), "빛의장막")
+        self.assertEqual(match_korean_move_name("대폭발"), "대폭발")
+
 
 if __name__ == "__main__":
     unittest.main()

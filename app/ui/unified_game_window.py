@@ -15,6 +15,7 @@ from app.calc_overlay import (
     DamageCalcOverlay,
 )
 from app.icon_matcher import PokemonIconMatcher, detect_active_video_rect
+from app.move_scanner import scan_active_moves
 from app.win32_helper import (
     attach_window_input,
     click_and_paste_in_window,
@@ -327,9 +328,15 @@ class UnifiedGameWindow(ctk.CTkToplevel):
                 opp_final = opp_icon_matches[0].korean_name if opp_icon_matches else ""
                 plr_final = plr_icon_matches[0].korean_name if plr_icon_matches else ""
 
+                # 2) If the 4-move selection menu is open on screen, OCR the player's moves too
+                detected_moves = scan_active_moves(active_img)
+
                 if self._on_log:
+                    moves_suffix = (
+                        f" | 기술: {', '.join(detected_moves)}" if detected_moves else ""
+                    )
                     self._on_log(
-                        f"[아이콘 스캔] 상대: {opp_final or '-'} | 나: {plr_final or '-'}"
+                        f"[아이콘 스캔] 상대: {opp_final or '-'} | 나: {plr_final or '-'}{moves_suffix}"
                     )
 
                 if not self._closed:
@@ -341,10 +348,11 @@ class UnifiedGameWindow(ctk.CTkToplevel):
                     )
 
                 # Auto-fill directly inside WebView2 via CDP (zero OS mouse movement, zero clipboard touch!)
-                if self._calc_visible and (opp_final or plr_final):
+                if self._calc_visible and (opp_final or plr_final or detected_moves):
                     sent = self._calc_overlay.send_fill_command(
                         attacker=plr_final,
                         defender=opp_final,
+                        moves=detected_moves,
                         go_to_damage_tab=True,
                     )
                     if self._on_log:
