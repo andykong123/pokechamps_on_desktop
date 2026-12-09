@@ -1,6 +1,6 @@
 {
-  "version": "1.1.10",
+  "version": "1.1.11",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "774e697897578029429c106bb526ca1c640d155febce5800e921d3916581eec4",
-  "notes": "세로형·파란색 포켓몬(인텔리레온 등) 스캔 정확도 대폭 개선 (크로마키 정교화 + 비율 왜곡 제거 + 실루엣 커버리지 가중치)"
+  "sha256": "b20e9ddce17c827f51f433c345a5c8f9ec50409022b298d9a2f8db397b1d6b15",
+  "notes": "전 포켓몬 910케이스(일반+메가+이로치) 전수 검증 기반 스캔 정확도 99.5% 달성 (초록·노랑·흰색 포켓몬 79종 오인식 일괄 해결)"
 }

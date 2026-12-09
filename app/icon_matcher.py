@@ -97,26 +97,29 @@ def _prep_query(crop: Image.Image, *, side: str) -> tuple[np.ndarray, np.ndarray
         # Periwinkle/lavender player HP card background (r~115-165, g~115-165, b~200-255).
         # Requiring r > 95 & g > 95 preserves teal/navy/blue Pokémon (인텔리레온, 갸라도스, 개굴닌자, 루카리오).
         bg = (r > 95) & (g > 95) & (b > 180) & ((b - r) > 35) & ((b - g) > 35)
-        # Lime-green HUD border has g >= r (or r - g < 25), preserving bright yellow/orange Pokémon.
-        lime = (g > 150) & ((g - b) > 50) & ((r - g) < 25)
-        # Mask top arena outside the card (above the top horizontal lime border)
+        # Lime-green HUD border has high green, low blue, and g >= r - 20.
+        lime = (g > 155) & ((g - b) > 55) & ((r - g) < 20)
+        # 1) Top border: find the FIRST lime pixel near the top edge (y < 20%) and mask above it + border thickness
         for x in range(w):
-            ys = np.where(lime[: int(h * 0.22), x])[0]
+            ys = np.where(lime[: int(h * 0.20), x])[0]
             if len(ys) > 0:
-                bg[: int(ys[-1]) + 2, x] = True
+                bg[: min(h, int(ys[0]) + 4), x] = True
             else:
                 bg[: int(h * 0.14), x] = True
-        # Mask left slanted border and everything left of it
+        # 2) Left slanted border: find the FIRST lime pixel from the left (x < 35%) — NEVER xs[-1],
+        #    so green/yellow Pokémon (나무킹, 마기라스, 레지에레키, 라이츄, 가디안) are never sliced!
         for y in range(h):
-            xs = np.where(lime[y, : int(w * 0.55)])[0]
+            xs = np.where(lime[y, : int(w * 0.35)])[0]
             if len(xs) > 0:
-                bg[y, : int(xs[-1]) + 2] = True
-        # Mask bottom-right HP bar green frame
-        for x in range(int(w * 0.50), w):
-            ys = np.where(lime[int(h * 0.55) :, x])[0]
+                bg[y, : min(w, int(xs[0]) + 4)] = True
+        # 3) Bottom-right green HP bar frame (only far bottom-right corner)
+        for x in range(int(w * 0.65), w):
+            ys = np.where(lime[int(h * 0.60) :, x])[0]
             if len(ys) > 0:
-                bg[int(h * 0.55) + int(ys[0]) :, x] = True
-        bg |= (r > 215) & (g > 220) & (b > 200)
+                bg[int(h * 0.60) + int(ys[0]) :, x] = True
+        # 4) White nickname text on the far right side (never delete white Pokémon in the icon center!)
+        white = (r > 210) & (g > 210) & (b > 210)
+        bg[: int(h * 0.60), int(w * 0.72) :] |= white[: int(h * 0.60), int(w * 0.72) :]
     rgb[bg] = 0
 
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
