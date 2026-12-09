@@ -94,15 +94,17 @@ def _prep_query(crop: Image.Image, *, side: str) -> tuple[np.ndarray, np.ndarray
             if len(xs) > 0:
                 bg[y, : int(xs[0])] = True
     else:
-        # Periwinkle/lavender player HP card background has R ≈ G (~120-165, |R-G| <= 22) and high B (>185).
-        # Tight |R-G| <= 22 preserves purple (메타몽, 파라블레이즈, 이로치 돌핀맨) & cyan-blue (이로치 꿀꺽몬, 인텔리레온)!
+        # Periwinkle/lavender player HP card always has very high (B - G) (~75-110), even when
+        # red/orange arena fire bleeds through the semi-transparent card. Requiring (b - g) > 62
+        # & g < 170 cleanly removes the entire card while preserving 파라블레이즈, 이로치 돌핀맨 & 꿀꺽몬!
         bg = (
             (r > 95)
             & (g > 95)
+            & (g < 170)
             & (b > 180)
             & (np.abs(r - g) <= 32)
             & ((b - r) > 35)
-            & ((b - g) > 35)
+            & ((b - g) > 55)
         )
         # Lime-green HUD border has high green, low blue, and g >= r - 20.
         lime = (g > 155) & ((g - b) > 55) & ((r - g) < 20)

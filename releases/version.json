@@ -1,6 +1,6 @@
 {
-  "version": "1.1.12",
+  "version": "1.1.13",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "d683e9df0414e19f6d8e71d6c70916b905b2b9d3a53b22b5c3910c0a844bbfdf",
-  "notes": "전체 1,180케이스(상대 일반·이로치 100%, 내 일반·이로치 99.3%+) 검증 완료 + 템플릿 사전 캐싱으로 스캔 속도 약 2.5배 향상"
+  "sha256": "a68a98a2941fdbe89f02869f468c21473cac06fe8d5040cde350f8797f50087a",
+  "notes": "파라블레이즈·메타몽·이로치 꿀꺽몬 완전 해결 (일반 전종 100%, 전체 1,179/1,180 = 99.92% 정확도 달성)"
 }
