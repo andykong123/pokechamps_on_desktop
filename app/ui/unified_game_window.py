@@ -212,14 +212,14 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         calc_parent = self._calc_host.winfo_id()
 
         if not self._scrcpy_hwnd or not is_child_of(self._scrcpy_hwnd, game_parent):
-            hwnd = self._scrcpy_hwnd or find_window_by_title(self._scrcpy_title)
-            if not hwnd:
-                hwnd = find_window_by_title(self._scrcpy_title)
+            hwnd = find_window_by_title(self._scrcpy_title)
             if hwnd:
+                is_new_hwnd = hwnd != self._scrcpy_hwnd
                 self._scrcpy_hwnd = hwnd
                 if embed_child_window(hwnd, game_parent):
-                    if not self._scrcpy_embedded:
+                    if not self._scrcpy_embedded or is_new_hwnd:
                         self._scrcpy_embedded = True
+                        self._last_game_size = None
                         self._status_label.configure(
                             text="연결됨 · 일체형 창 모드", text_color="#34D399"
                         )

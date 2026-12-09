@@ -21,8 +21,43 @@ StateCallback = Callable[[bool], None]
 GeometryCallback = Callable[[int, int, int, int], None]
 
 _WIRELESS_SERIAL_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}:\d+$")
+_CONNECTED_TCPIP_RE = re.compile(r"Connected to\s+(\d{1,3}(?:\.\d{1,3}){3}:\d+)")
 _APP_LINE_RE = re.compile(r"^\s*([*-])\s+(.+?)\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\s*$")
 _POKEMON_KEYWORDS = ("pokemon", "pokémon", "포켓몬", "champions", "챔피언")
+
+
+def is_windows_native_crash_exit_code(exit_code: int) -> bool:
+    """Return True for Windows NTSTATUS native crash codes (e.g. 0xC0000094 divide-by-zero)."""
+    unsigned = int(exit_code) & 0xFFFFFFFF
+    return 0xC0000000 <= unsigned <= 0xCFFFFFFF
+
+
+def build_hwdec_fallback_cmd(
+    cmd: list[str], *, connected_tcpip: str | None = None
+) -> list[str]:
+    """Build a software-decoding (--hwdec=disabled) retry command after a D3D11VA startup crash."""
+    out: list[str] = []
+    i = 0
+    while i < len(cmd):
+        arg = cmd[i]
+        if connected_tcpip:
+            if arg == "--tcpip" or arg.startswith("--tcpip="):
+                i += 1
+                continue
+            if arg == "-s" and i + 1 < len(cmd):
+                i += 2
+                continue
+        if arg.startswith("--hwdec="):
+            i += 1
+            continue
+        out.append(arg)
+        i += 1
+
+    if connected_tcpip and out:
+        out = [out[0], "-s", connected_tcpip, *out[1:]]
+
+    out.append("--hwdec=disabled")
+    return out
 
 
 @dataclass(frozen=True)
@@ -170,6 +205,7 @@ class DeviceManager:
         self._last_serial: str | None = None
         self._last_package: str = ""
         self._last_close_app_on_exit: bool = True
+        self._stop_requested: bool = False
 
     def _log(self, message: str) -> None:
         if self._on_log:
@@ -381,20 +417,24 @@ class DeviceManager:
             self._last_serial = serial
             self._last_package = options.target_app_package.strip()
             self._last_close_app_on_exit = options.close_app_on_exit
+            self._stop_requested = False
 
         if self._on_scrcpy_state_change:
             self._on_scrcpy_state_change(True)
 
         reader_thread = threading.Thread(
             target=self._watch_scrcpy_process,
-            args=(proc, options.window_title),
+            args=(proc, options.window_title, list(cmd)),
             daemon=True,
         )
         reader_thread.start()
         return (True, "scrcpy 실행 시작")
 
     def _watch_scrcpy_process(
-        self, proc: subprocess.Popen[str], window_title: str
+        self,
+        proc: subprocess.Popen[str],
+        window_title: str,
+        cmd: list[str],
     ) -> None:
         stop_tracking = threading.Event()
         tracker_thread = threading.Thread(
@@ -404,20 +444,72 @@ class DeviceManager:
         )
         tracker_thread.start()
 
+        current_proc = proc
+        current_cmd = cmd
+        fallback_attempted = False
         try:
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    cleaned = line.rstrip("\r\n")
-                    if cleaned:
-                        self._log(f"  {cleaned}")
-            rc = proc.wait()
-            self._log(f"[scrcpy 종료] exit code={rc}")
+            while True:
+                started_at = time.monotonic()
+                connected_tcpip: str | None = None
+                if current_proc.stdout is not None:
+                    for line in current_proc.stdout:
+                        cleaned = line.rstrip("\r\n")
+                        if cleaned:
+                            self._log(f"  {cleaned}")
+                            m_tcp = _CONNECTED_TCPIP_RE.search(cleaned)
+                            if m_tcp:
+                                connected_tcpip = m_tcp.group(1)
+                rc = current_proc.wait()
+                self._log(f"[scrcpy 종료] exit code={rc}")
+
+                elapsed = time.monotonic() - started_at
+                should_retry = (
+                    not fallback_attempted
+                    and not self._stop_requested
+                    and elapsed <= 15.0
+                    and is_windows_native_crash_exit_code(rc)
+                    and "--hwdec=disabled" not in current_cmd
+                )
+                if not should_retry:
+                    break
+
+                fallback_attempted = True
+                retry_cmd = build_hwdec_fallback_cmd(
+                    current_cmd, connected_tcpip=connected_tcpip
+                )
+                self._log(
+                    f"[자동 복구] 하드웨어 디코더 초기화 충돌(0x{rc & 0xFFFFFFFF:08X}) 감지 → "
+                    "소프트웨어 디코딩(--hwdec=disabled)으로 즉시 재실행합니다."
+                )
+                self._log(f"$ {self._format_cmd(retry_cmd)}")
+                try:
+                    retry_proc = subprocess.Popen(
+                        retry_cmd,
+                        cwd=str(self.scrcpy_path.parent),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        creationflags=_subprocess_creation_flags(),
+                    )
+                except OSError as exc:
+                    self._log(f"[자동 복구 실패] scrcpy 재실행 오류: {exc}")
+                    break
+
+                with self._scrcpy_lock:
+                    if self._scrcpy_proc is current_proc:
+                        self._scrcpy_proc = retry_proc
+                    if connected_tcpip:
+                        self._last_serial = connected_tcpip
+                current_proc = retry_proc
+                current_cmd = retry_cmd
         finally:
             stop_tracking.set()
             tracker_thread.join(timeout=1.0)
             final_rect = self._last_tracked_rect
             with self._scrcpy_lock:
-                if self._scrcpy_proc is proc:
+                if self._scrcpy_proc is current_proc:
                     self._scrcpy_proc = None
             if final_rect and self._on_window_geometry:
                 self._on_window_geometry(*final_rect)
@@ -436,6 +528,7 @@ class DeviceManager:
     def stop_scrcpy(self, *, force_stop: bool | None = None) -> None:
         """Gracefully stop the running scrcpy process and optionally force-stop the app."""
         with self._scrcpy_lock:
+            self._stop_requested = True
             proc = self._scrcpy_proc
             serial = self._last_serial
             package = self._last_package

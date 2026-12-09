@@ -263,6 +263,31 @@ class TestOcrHelpers(unittest.TestCase):
         self.assertFalse(is_newer_version("1.1.0", "1.1.0"))
         self.assertFalse(is_newer_version("1.0.9", "1.1.0"))
 
+    def test_hwdec_crash_detection_and_fallback_cmd(self) -> None:
+        from app.device_manager import (
+            build_hwdec_fallback_cmd,
+            is_windows_native_crash_exit_code,
+        )
+
+        self.assertTrue(is_windows_native_crash_exit_code(3221225620))   # 0xC0000094
+        self.assertTrue(is_windows_native_crash_exit_code(-1073741676))  # signed 0xC0000094
+        self.assertTrue(is_windows_native_crash_exit_code(3221225477))   # 0xC0000005
+        self.assertFalse(is_windows_native_crash_exit_code(0))
+        self.assertFalse(is_windows_native_crash_exit_code(1))
+        self.assertFalse(is_windows_native_crash_exit_code(2))
+
+        usb_cmd = ["scrcpy.exe", "-s", "R5KL20FWW8J", "--new-display=1920x1080/420"]
+        self.assertEqual(
+            build_hwdec_fallback_cmd(usb_cmd),
+            ["scrcpy.exe", "-s", "R5KL20FWW8J", "--new-display=1920x1080/420", "--hwdec=disabled"],
+        )
+
+        tcpip_cmd = ["scrcpy.exe", "-s", "R5KL20FWW8J", "--tcpip", "--new-display=1920x1080/420"]
+        self.assertEqual(
+            build_hwdec_fallback_cmd(tcpip_cmd, connected_tcpip="192.168.45.44:5555"),
+            ["scrcpy.exe", "-s", "192.168.45.44:5555", "--new-display=1920x1080/420", "--hwdec=disabled"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

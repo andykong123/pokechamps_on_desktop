@@ -1,6 +1,6 @@
 {
-  "version": "1.1.3",
+  "version": "1.1.4",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "077363d4e320faa43ed089e5028c106d1fc9c80c4e7e08c64e79cb81b75f8079",
-  "notes": "메가염무왕 등 신규 메가진화 48종 아이콘 DB 추가(총 320종/메가 84종) 및 붉은색·가로형 포켓몬 스캔 정확도 대폭 개선"
+  "sha256": "af4c999ad5935fed40ca3a0335782982b50b21af9008a773705683123ff60815",
+  "notes": "초기 실행 시 D3D11VA 하드웨어 디코더 충돌(0xC0000094) 자동 복구(--hwdec=disabled) 및 통합창 자동 재연동 추가"
 }
