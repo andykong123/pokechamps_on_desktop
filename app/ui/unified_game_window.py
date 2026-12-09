@@ -16,6 +16,7 @@ from app.calc_overlay import (
 )
 from app.icon_matcher import PokemonIconMatcher, detect_active_video_rect
 from app.move_scanner import scan_active_moves
+from app.paths import get_icon_path
 from app.win32_helper import (
     attach_window_input,
     click_and_paste_in_window,
@@ -71,6 +72,13 @@ class UnifiedGameWindow(ctk.CTkToplevel):
         self.title("Pokémon Champions PC")
         self.configure(fg_color="#0B1120")
         self.minsize(900, 560)
+        icon_path = get_icon_path()
+        if icon_path.exists():
+            try:
+                self.iconbitmap(str(icon_path))
+                self.after(200, lambda p=str(icon_path): self.iconbitmap(p))
+            except Exception:
+                pass
         opts = config_mgr.get_launch_options() if config_mgr else None
         if (
             opts

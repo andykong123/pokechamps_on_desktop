@@ -10,7 +10,7 @@ import customtkinter as ctk
 
 from app.config_manager import ConfigManager
 from app.device_manager import AndroidDevice, DeviceManager, InstalledApp
-from app.paths import check_required_binaries, get_bin_dir
+from app.paths import check_required_binaries, get_bin_dir, get_icon_path
 from app.presets import (
     DEFAULT_APP_PACKAGE,
     DEFAULT_PRESET_KEY,
@@ -69,6 +69,7 @@ class LauncherApp(ctk.CTk):
         self.title("Pokémon Champions PC Launcher")
         self.configure(fg_color=BG_COLOR)
         self.minsize(BASE_WINDOW_WIDTH, 680)
+        self._apply_window_icon()
 
         initial_height = (
             EXPANDED_WINDOW_HEIGHT
@@ -631,6 +632,15 @@ class LauncherApp(ctk.CTk):
             window_width=saved.window_width,
             window_height=saved.window_height,
         )
+
+    def _apply_window_icon(self) -> None:
+        icon_path = get_icon_path()
+        if icon_path.exists():
+            try:
+                self.iconbitmap(str(icon_path))
+                self.after(200, lambda p=str(icon_path): self.iconbitmap(p))
+            except Exception:
+                pass
 
     def _fit_window_height(self) -> None:
         """Ensure the launch button and log console are fully visible on any DPI."""

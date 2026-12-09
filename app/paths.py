@@ -33,6 +33,13 @@ def get_config_path() -> Path:
     return get_app_dir() / "config.json"
 
 
+def get_icon_path() -> Path:
+    """Return path to bundled app_icon.ico in both dev and PyInstaller builds."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS) / "app" / "data" / "app_icon.ico"
+    return Path(__file__).resolve().parent / "data" / "app_icon.ico"
+
+
 def check_required_binaries() -> tuple[bool, list[str]]:
     """Verify that required official scrcpy release binaries exist in bin/."""
     required = ["adb.exe", "scrcpy.exe", "scrcpy-server"]
