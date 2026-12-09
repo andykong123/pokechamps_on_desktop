@@ -1,6 +1,6 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "f8d276a7dc1c6e49d819b3eac72079558037b584edbbb3d12e2e8d157335591c",
-  "notes": "고해상도 SDF C-몬스터볼 아이콘 및 16:9/태블릿/와이드 공용 스캔 정확도 개선"
+  "sha256": "53b14ec51d0dce0ecfe6fe3737a7a7f1ae9dfc06c43d52e930eb13d1337e6edf",
+  "notes": "한글 경로 자동 업데이트 수정, 배너 버튼 잘림 및 컴팩트 창 크기 개선"
 }

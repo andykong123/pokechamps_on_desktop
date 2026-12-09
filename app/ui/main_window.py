@@ -46,9 +46,9 @@ ACCENT_RED = "#DC2626"
 ACCENT_RED_HOVER = "#B91C1C"
 ACCENT_AMBER = "#D97706"
 
-BASE_WINDOW_WIDTH = 680
-COMPACT_WINDOW_HEIGHT = 760
-EXPANDED_WINDOW_HEIGHT = 940
+BASE_WINDOW_WIDTH = 720
+COMPACT_WINDOW_HEIGHT = 700
+EXPANDED_WINDOW_HEIGHT = 790
 POLL_INTERVAL_MS = 3000
 
 
@@ -185,20 +185,11 @@ class LauncherApp(ctk.CTk):
             border_color="#38BDF8",
             corner_radius=10,
         )
-        self._update_banner_label = ctk.CTkLabel(
-            self._update_banner,
-            text="",
-            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
-            text_color="#E0F2FE",
-            justify="left",
-            anchor="w",
-        )
-        self._update_banner_label.pack(side="left", fill="x", expand=True, padx=12, pady=8)
-
+        # Pack the right-side button FIRST so long release notes never crush it
         self._apply_update_btn = ctk.CTkButton(
             self._update_banner,
             text="지금 업데이트",
-            width=100,
+            width=104,
             height=28,
             fg_color="#0284C7",
             hover_color="#0369A1",
@@ -207,6 +198,17 @@ class LauncherApp(ctk.CTk):
             command=self._on_apply_update_clicked,
         )
         self._apply_update_btn.pack(side="right", padx=10, pady=8)
+
+        self._update_banner_label = ctk.CTkLabel(
+            self._update_banner,
+            text="",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            text_color="#E0F2FE",
+            justify="left",
+            anchor="w",
+            wraplength=540,
+        )
+        self._update_banner_label.pack(side="left", fill="x", expand=True, padx=(12, 4), pady=8)
 
     def _build_binary_warning_banner(self) -> None:
         self._bin_warning = ctk.CTkFrame(
@@ -699,18 +701,18 @@ class LauncherApp(ctk.CTk):
                 pass
 
     def _fit_window_height(self) -> None:
-        """Ensure the launch button and log console are fully visible on any DPI."""
+        """Ensure the launch button and ~3-line log console fit cleanly on any DPI."""
         self.update_idletasks()
         scaling = self._get_window_scaling()
-        req_h_logical = int(round(self.winfo_reqheight() / max(scaling, 0.5))) + 14
-        min_h = max(COMPACT_WINDOW_HEIGHT, req_h_logical)
+        req_h_logical = int(round(self.winfo_reqheight() / max(scaling, 0.5))) + 10
         target_h = (
             max(EXPANDED_WINDOW_HEIGHT, req_h_logical)
             if self._console.expanded
-            else min_h
+            else max(COMPACT_WINDOW_HEIGHT, req_h_logical)
         )
-        self.minsize(BASE_WINDOW_WIDTH, min(min_h, 820))
-        self.geometry(f"{BASE_WINDOW_WIDTH}x{target_h}")
+        cur_w = max(BASE_WINDOW_WIDTH, int(round(self.winfo_width() / max(scaling, 0.5))))
+        self.minsize(BASE_WINDOW_WIDTH, min(req_h_logical, 740))
+        self.geometry(f"{cur_w}x{target_h}")
 
     def _open_connection_guide(self) -> None:
         ConnectionGuideDialog(self)

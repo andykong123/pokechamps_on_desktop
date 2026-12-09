@@ -75,7 +75,7 @@ class LogConsole(ctk.CTkFrame):
         self._body = ctk.CTkFrame(self, fg_color="transparent")
         self._textbox = ctk.CTkTextbox(
             self._body,
-            height=170,
+            height=74,
             fg_color="#090D16",
             text_color="#E2E8F0",
             border_width=1,

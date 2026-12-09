@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 VERSION_JSON_URL = (
     "https://raw.githubusercontent.com/andykong123/pokechamps_on_desktop/"
     "main/releases/version.json"
@@ -148,18 +148,34 @@ def apply_update_and_restart(new_exe_path: Path) -> tuple[bool, str]:
     pid = os.getpid()
 
     ps_script = new_exe_path.parent / "apply_update.ps1"
-    script_body = f"""$ErrorActionPreference = 'SilentlyContinue'
+    # Escape single quotes for PowerShell single-quoted string literals
+    src_ps = str(new_exe_path).replace("'", "''")
+    dst_ps = str(target_exe).replace("'", "''")
+    dir_ps = str(target_exe.parent).replace("'", "''")
+    script_body = f"""$ErrorActionPreference = 'Stop'
 $pidToWait = {pid}
 for ($i = 0; $i -lt 40; $i++) {{
     if (-not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) {{ break }}
     Start-Sleep -Milliseconds 250
 }}
-Start-Sleep -Milliseconds 300
-Copy-Item -Force -LiteralPath '{str(new_exe_path)}' -Destination '{str(target_exe)}'
-Start-Process -FilePath '{str(target_exe)}' -WorkingDirectory '{str(target_exe.parent)}'
-Remove-Item -Force -LiteralPath '{str(new_exe_path)}'
+# PyInstaller --onefile parent bootloader may briefly hold the .exe lock; retry up to 8s
+$copied = $false
+for ($i = 0; $i -lt 32; $i++) {{
+    try {{
+        Copy-Item -Force -LiteralPath '{src_ps}' -Destination '{dst_ps}' -ErrorAction Stop
+        $copied = $true
+        break
+    }} catch {{
+        Start-Sleep -Milliseconds 250
+    }}
+}}
+if ($copied) {{
+    Start-Process -FilePath '{dst_ps}' -WorkingDirectory '{dir_ps}'
+    Remove-Item -Force -LiteralPath '{src_ps}' -ErrorAction SilentlyContinue
+}}
 """
-    ps_script.write_text(script_body, encoding="utf-8")
+    # UTF-8 with BOM is mandatory so Windows PowerShell 5.1 reads Korean paths (e.g. 바탕 화면) cleanly!
+    ps_script.write_text(script_body, encoding="utf-8-sig")
 
     try:
         subprocess.Popen(
