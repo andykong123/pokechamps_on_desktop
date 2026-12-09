@@ -25,6 +25,13 @@ from app.ui.app_picker import AppPickerDialog
 from app.ui.connection_guide import ConnectionGuideDialog
 from app.ui.log_console import LogConsole
 from app.ui.unified_game_window import UnifiedGameWindow
+from app.updater import (
+    APP_VERSION,
+    UpdateInfo,
+    apply_update_and_restart,
+    check_for_update,
+    download_and_prepare_update,
+)
 
 BG_COLOR = "#0B1120"
 CARD_COLOR = "#131C31"
@@ -64,6 +71,8 @@ class LauncherApp(ctk.CTk):
         self._device_map: dict[str, AndroidDevice] = {}
         self._game_window: UnifiedGameWindow | None = None
         self._poll_in_flight = False
+        self._update_in_flight = False
+        self._pending_update: UpdateInfo | None = None
         self._closing = False
 
         self.title("Pokémon Champions PC Launcher")
@@ -83,9 +92,10 @@ class LauncherApp(ctk.CTk):
         self._load_saved_state()
         self._refresh_binary_status()
         self._fit_window_height()
-        self._schedule_log("[시작] 로컬 전용 모드 활성화 (외부 네트워크 전송 없음)")
+        self._schedule_log(f"[시작] Pokémon Champions PC Launcher v{APP_VERSION}")
         self._trigger_device_poll(manual=True)
         self.after(POLL_INTERVAL_MS, self._poll_loop)
+        self.after(1500, lambda: self._trigger_update_check(manual=False))
 
     # ------------------------------------------------------------------ UI Build
 
@@ -94,6 +104,7 @@ class LauncherApp(ctk.CTk):
         self._root_container.pack(fill="both", expand=True, padx=18, pady=14)
 
         self._build_header()
+        self._build_update_banner()
         self._build_binary_warning_banner()
         self._build_device_section()
         self._build_wireless_section()
@@ -118,7 +129,7 @@ class LauncherApp(ctk.CTk):
 
         ctk.CTkLabel(
             title_col,
-            text="로컬 adb / scrcpy 전용 경량 런처 · 가상 디스플레이 독립 실행 지원",
+            text=f"로컬 adb / scrcpy 경량 런처 v{APP_VERSION} · 가상 디스플레이 독립 실행",
             font=ctk.CTkFont(family="Malgun Gothic", size=11),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -127,10 +138,24 @@ class LauncherApp(ctk.CTk):
         right_col = ctk.CTkFrame(header, fg_color="transparent")
         right_col.pack(side="right", anchor="center")
 
+        self._check_update_btn = ctk.CTkButton(
+            right_col,
+            text="업데이트 확인",
+            width=90,
+            height=28,
+            corner_radius=8,
+            fg_color="#1E293B",
+            hover_color="#334155",
+            text_color=TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            command=lambda: self._trigger_update_check(manual=True),
+        )
+        self._check_update_btn.pack(side="left", padx=(0, 6))
+
         ctk.CTkButton(
             right_col,
-            text="? 연결 방법 안내",
-            width=116,
+            text="? 연결 안내",
+            width=86,
             height=28,
             corner_radius=8,
             fg_color="#1D4ED8",
@@ -138,7 +163,7 @@ class LauncherApp(ctk.CTk):
             text_color="#FFFFFF",
             font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
             command=self._open_connection_guide,
-        ).pack(side="left", padx=(0, 8))
+        ).pack(side="left", padx=(0, 6))
 
         self._bin_badge = ctk.CTkLabel(
             right_col,
@@ -151,6 +176,37 @@ class LauncherApp(ctk.CTk):
             pady=4,
         )
         self._bin_badge.pack(side="left")
+
+    def _build_update_banner(self) -> None:
+        self._update_banner = ctk.CTkFrame(
+            self._root_container,
+            fg_color="#0E2A47",
+            border_width=1,
+            border_color="#38BDF8",
+            corner_radius=10,
+        )
+        self._update_banner_label = ctk.CTkLabel(
+            self._update_banner,
+            text="",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            text_color="#E0F2FE",
+            justify="left",
+            anchor="w",
+        )
+        self._update_banner_label.pack(side="left", fill="x", expand=True, padx=12, pady=8)
+
+        self._apply_update_btn = ctk.CTkButton(
+            self._update_banner,
+            text="지금 업데이트",
+            width=100,
+            height=28,
+            fg_color="#0284C7",
+            hover_color="#0369A1",
+            text_color="#FFFFFF",
+            font=ctk.CTkFont(family="Malgun Gothic", size=11, weight="bold"),
+            command=self._on_apply_update_clicked,
+        )
+        self._apply_update_btn.pack(side="right", padx=10, pady=8)
 
     def _build_binary_warning_banner(self) -> None:
         self._bin_warning = ctk.CTkFrame(
@@ -658,6 +714,96 @@ class LauncherApp(ctk.CTk):
 
     def _open_connection_guide(self) -> None:
         ConnectionGuideDialog(self)
+
+    def _trigger_update_check(self, *, manual: bool) -> None:
+        if self._update_in_flight or self._closing:
+            return
+        self._update_in_flight = True
+        if manual:
+            self._check_update_btn.configure(state="disabled", text="확인 중...")
+
+        def _worker() -> None:
+            ok, info, msg = check_for_update()
+
+            def _done() -> None:
+                self._update_in_flight = False
+                if self._closing:
+                    return
+                self._check_update_btn.configure(state="normal", text="업데이트 확인")
+                if ok and info is not None and info.has_update:
+                    self._pending_update = info
+                    note_suffix = f" ({info.notes})" if info.notes else ""
+                    self._update_banner_label.configure(
+                        text=f"새 버전 v{info.latest_version} 출시!{note_suffix} · 현재 v{APP_VERSION}"
+                    )
+                    self._update_banner.pack(
+                        fill="x",
+                        pady=(0, 8),
+                        after=self._root_container.winfo_children()[0],
+                    )
+                    self._fit_window_height()
+                    self._schedule_log(
+                        f"[업데이트] 새 버전 v{info.latest_version} 발견 (현재 v{APP_VERSION})"
+                    )
+                elif manual:
+                    if ok and info is not None:
+                        self._schedule_log(
+                            f"[업데이트] 현재 최신 버전(v{APP_VERSION})을 사용 중입니다."
+                        )
+                    else:
+                        self._schedule_log(f"[업데이트] {msg}")
+
+            self.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_apply_update_clicked(self) -> None:
+        info = self._pending_update
+        if info is None or self._update_in_flight:
+            return
+        self._update_in_flight = True
+        self._apply_update_btn.configure(state="disabled", text="다운로드 중...")
+        self._check_update_btn.configure(state="disabled")
+        self._schedule_log(f"[업데이트] v{info.latest_version} 다운로드 시작...")
+
+        def _on_progress(dl_mb: float, total_mb: float) -> None:
+            if self._closing:
+                return
+            if total_mb > 0:
+                pct = min(100, int(dl_mb / total_mb * 100))
+                txt = f"업데이트 다운로드 중... {dl_mb:.1f} / {total_mb:.1f} MB ({pct}%)"
+            else:
+                txt = f"업데이트 다운로드 중... {dl_mb:.1f} MB"
+            self.after(0, lambda t=txt: self._update_banner_label.configure(text=t))
+
+        def _worker() -> None:
+            ok, new_exe, msg = download_and_prepare_update(info, on_progress=_on_progress)
+            if not ok or new_exe is None:
+                def _fail() -> None:
+                    self._update_in_flight = False
+                    self._apply_update_btn.configure(state="normal", text="지금 업데이트")
+                    self._check_update_btn.configure(state="normal")
+                    self._update_banner_label.configure(text=msg)
+                    self._schedule_log(f"[업데이트 실패] {msg}")
+
+                self.after(0, _fail)
+                return
+
+            applied, apply_msg = apply_update_and_restart(new_exe)
+
+            def _finish() -> None:
+                self._schedule_log(f"[업데이트] {apply_msg}")
+                if applied:
+                    self._on_close()
+                else:
+                    self._update_in_flight = False
+                    self._apply_update_btn.configure(state="normal", text="지금 업데이트")
+                    self._check_update_btn.configure(state="normal")
+                    self._update_banner_label.configure(text=apply_msg)
+
+            self.after(0, _finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_option_changed(self, *_args: object) -> None:
         self.config_mgr.update_launch_options(self._collect_launch_options())

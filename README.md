@@ -40,11 +40,12 @@ flowchart LR
 | **기술 4칸 자동 입력** | 배틀 기술 목록 열림 감지 시 공격측 기술 자동 반영 | <2ms 픽셀 휴리스틱 + Windows 11 내장 WinRT 한글 OCR + 920종 공식 한글 기술 사전(자모 유사도 매칭), 확장 모드 `변화기 보기` 자동 체크 |
 | **Zero-Mouse CDP 주입** | OS 마우스 커서·클립보드 미사용 계산기 자동 입력 | `CoreWebView2.CallDevToolsProtocolMethodAsync` (`Input.dispatchMouseEvent`, `Input.insertText`, `mouseWheel`), 하단 `계산기` 탭 자동 복귀, 이미 일치하는 포켓몬·기술 자동 스킵, 입력 후 `대미지` 탭 이동 |
 | **안드로이드 최적화** | 폰은 꺼두고 PC에서만 쾌적하게 플레이 | `--new-display` 독립 실행, `--turn-screen-off`, `--stay-awake` + `--screen-off-timeout=3600`, `--mouse-bind=----:bhsn`, `--keyboard=uhid`, 종료 시 `adb shell am force-stop` 자동 종료 |
-| **유선/무선 연결** | USB & Android 11+ 무선 디버깅 원클릭 지원 | `adb pair`, `adb connect`, `USB→무선 전환`, `scrcpy --list-apps`, 실행 전 잠금 화면 사전 감지, 초보자용 `? 연결 방법 안내` 모달 |
+| **유선/무선 연결** | USB & Android 11+ 무선 디버깅 원클릭 지원 | `adb pair`, `adb connect`, `USB→무선 전환`(`-s <USB> --tcpip`), `scrcpy --list-apps`, 실행 전 잠금 화면 사전 감지, 초보자용 `? 연결 안내` 모달 |
+| **자동 업데이트** | GitHub 기반 원클릭 셀프 업데이트 | 시작 시 자동 확인 + `업데이트 확인` 수동 버튼, `releases/version.json` SHA-256 무결성 검증, `config.json`/`.calc_webview2` 보존한 채 `.exe`만 안전 교체 후 자동 재실행 |
 
 ## Security & Privacy
 
-- **Zero Outbound Telemetry**: 런처 자체에는 외부 서버로 로그·사용 통계·업데이트 확인을 전송하는 코드가 전혀 없습니다. (내장 WebView2 패널은 사용자가 사용하는 `https://damage-calc.com/`만 로드합니다.)
+- **Zero Telemetry**: 개인정보·사용 통계·로그를 외부 서버로 전송하는 코드가 전혀 없습니다. (외부 네트워크 요청은 사용자가 사용하는 내장 계산기 `https://damage-calc.com/` 및 본 GitHub 저장소의 `releases/version.json` 업데이트 확인·다운로드만 수행합니다.)
 - **Official Binaries Only**: `bin/` 폴더에 배치된 공식 `adb.exe` 및 `scrcpy.exe`만 로컬 서브프로세스로 호출합니다.
 - **Transparent CLI Console**: 하단 접이식 로그 콘솔에서 실제 실행되는 `adb` / `scrcpy` 명령어와 출력 로그를 실시간으로 확인할 수 있습니다.
 
@@ -56,7 +57,8 @@ pokechamps_on_desktop/
 ├── requirements.txt                       # Python dependencies
 ├── build_exe.ps1                          # PyInstaller single-file .exe build script
 ├── releases/
-│   └── PokeChampsLauncher_Windows.zip     # Ready-to-run Windows package (exe + bin/)
+│   ├── PokeChampsLauncher_Windows.zip     # Ready-to-run Windows package (exe + bin/)
+│   └── version.json                       # Latest version & SHA-256 manifest for self-updater
 ├── bin/                                   # Official scrcpy Windows binaries (gitignored)
 ├── app/
 │   ├── paths.py                           # Dev / PyInstaller _MEIPASS path resolution
@@ -68,7 +70,9 @@ pokechamps_on_desktop/
 │   ├── icon_matcher.py                    # Local OpenCV normal+Shiny icon template matcher
 │   ├── move_scanner.py                    # Move-menu detector + Korean move OCR matcher
 │   ├── ocr_scanner.py                     # Windows 11 WinRT Korean OCR batch runner
+│   ├── updater.py                         # GitHub version.json check + SHA-256 self-updater
 │   ├── data/
+│   │   ├── app_icon.ico                   # Custom transparent C-Pokéball app icon
 │   │   ├── pokemon_icon_db.json.gz        # 272 Champions Pokémon normal + Shiny icon DB (v6)
 │   │   └── moves_ko.json                  # 920 official Korean move names
 │   └── ui/

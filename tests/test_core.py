@@ -254,6 +254,15 @@ class TestOcrHelpers(unittest.TestCase):
         self.assertEqual(_normalize_calc_label("메가 갸라도스"), "메가갸라도스")
         self.assertEqual(_normalize_calc_label("10만볼트"), "10만볼트")
 
+    def test_updater_version_comparison(self) -> None:
+        from app.updater import is_newer_version, parse_version_tuple
+
+        self.assertEqual(parse_version_tuple("v1.2.3"), (1, 2, 3))
+        self.assertTrue(is_newer_version("1.2.0", "1.1.0"))
+        self.assertTrue(is_newer_version("1.1.1", "1.1.0"))
+        self.assertFalse(is_newer_version("1.1.0", "1.1.0"))
+        self.assertFalse(is_newer_version("1.0.9", "1.1.0"))
+
 
 if __name__ == "__main__":
     unittest.main()
