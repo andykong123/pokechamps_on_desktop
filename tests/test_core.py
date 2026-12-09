@@ -110,7 +110,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
             always_on_top=False,
         )
         cmd = build_scrcpy_args("bin\\scrcpy.exe", opts, serial="R3CT80ABCDE")
-        self.assertIn("--new-display=1920x1080", cmd)
+        self.assertIn("--new-display=1920x1080/420", cmd)
         self.assertIn("--no-vd-destroy-content", cmd)
         self.assertIn("--start-app=jp.pokemon.pokemonchampions", cmd)
         self.assertIn("--mouse-bind=----:bhsn", cmd)
@@ -144,7 +144,6 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "-s",
                 "R3CT80ABCDE",
                 "--new-display",
-                "--no-vd-system-decorations",
                 "--start-app=jp.pokemon.pokemonchampions",
                 "--max-fps=120",
                 "--video-bit-rate=20M",

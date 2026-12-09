@@ -49,17 +49,17 @@ VIRTUAL_DISPLAY_PRESETS: dict[str, VirtualDisplayPreset] = {
     "fhd_landscape": VirtualDisplayPreset(
         key="fhd_landscape",
         label="1920x1080 (FHD 가로)",
-        spec="1920x1080",
+        spec="1920x1080/420",
     ),
     "hd_plus_landscape": VirtualDisplayPreset(
         key="hd_plus_landscape",
         label="1600x900 (가로)",
-        spec="1600x900",
+        spec="1600x900/360",
     ),
     "hd_landscape": VirtualDisplayPreset(
         key="hd_landscape",
         label="1280x720 (HD 가로)",
-        spec="1280x720",
+        spec="1280x720/300",
     ),
     "device_default": VirtualDisplayPreset(
         key="device_default",
@@ -126,7 +126,6 @@ def build_scrcpy_args(
         args.append(f"--new-display={vd_preset.spec}")
     else:
         args.append("--new-display")
-    args.append("--no-vd-system-decorations")
 
     if not options.close_app_on_exit:
         args.append("--no-vd-destroy-content")
