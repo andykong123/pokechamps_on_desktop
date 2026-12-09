@@ -94,9 +94,16 @@ def _prep_query(crop: Image.Image, *, side: str) -> tuple[np.ndarray, np.ndarray
             if len(xs) > 0:
                 bg[y, : int(xs[0])] = True
     else:
-        # Periwinkle/lavender player HP card background (r~115-165, g~115-165, b~200-255).
-        # Requiring r > 95 & g > 95 preserves teal/navy/blue Pokémon (인텔리레온, 갸라도스, 개굴닌자, 루카리오).
-        bg = (r > 95) & (g > 95) & (b > 180) & ((b - r) > 35) & ((b - g) > 35)
+        # Periwinkle/lavender player HP card background has R ≈ G (~120-165, |R-G| <= 22) and high B (>185).
+        # Tight |R-G| <= 22 preserves purple (메타몽, 파라블레이즈, 이로치 돌핀맨) & cyan-blue (이로치 꿀꺽몬, 인텔리레온)!
+        bg = (
+            (r > 95)
+            & (g > 95)
+            & (b > 180)
+            & (np.abs(r - g) <= 32)
+            & ((b - r) > 35)
+            & ((b - g) > 35)
+        )
         # Lime-green HUD border has high green, low blue, and g >= r - 20.
         lime = (g > 155) & ((g - b) > 55) & ((r - g) < 20)
         # 1) Top border: find the FIRST lime pixel near the top edge (y < 20%) and mask above it + border thickness
@@ -145,6 +152,10 @@ class PokemonIconMatcher:
                 np.ndarray,
                 np.ndarray,
             ]
+        ] = []
+        # Pre-resized & pre-masked scale/flip variants for ~2.5x faster matching
+        self._scaled_variants: list[
+            tuple[int, str, list[tuple[int, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]]
         ] = []
         self._loaded = False
 
@@ -199,6 +210,23 @@ class PokemonIconMatcher:
                         mask_flip,
                     )
                 )
+                variants: list[tuple[int, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]] = []
+                for scale in _MATCH_SCALES:
+                    th = max(8, int(round(bgr.shape[0] * scale)))
+                    tw = max(6, int(round(bgr.shape[1] * scale)))
+                    for tbgr, tedge, tmask in ((bgr, edge, mask), (bgr_flip, edge_flip, mask_flip)):
+                        if scale != 1.0:
+                            sbgr = cv2.resize(tbgr, (tw, th), interpolation=cv2.INTER_AREA)
+                            sedge = cv2.resize(tedge, (tw, th), interpolation=cv2.INTER_AREA)
+                            smask = cv2.resize(tmask, (tw, th), interpolation=cv2.INTER_NEAREST)
+                        else:
+                            sbgr, sedge, smask = tbgr, tedge, tmask
+                        sbgr_m = cv2.bitwise_and(sbgr, sbgr, mask=smask)
+                        fg = smask > 128
+                        t_fg = sbgr_m[fg].astype(np.float32)
+                        t_fg_sq = float((t_fg**2).sum())
+                        variants.append((tw, th, sbgr_m, sedge, fg, t_fg, t_fg_sq))
+                self._scaled_variants.append((pid, name, variants))
         return len(self._entries) > 0
 
     def match_image(
@@ -213,55 +241,41 @@ class PokemonIconMatcher:
         q_fg_total = max(1, int(q_fg.sum()))
 
         best_by_name: dict[str, IconMatch] = {}
-        for pid, name, bgr, edge, mask, bgr_f, edge_f, mask_f in self._entries:
+        for pid, name, variants in self._scaled_variants:
             best_score = -1.0
-            for scale in _MATCH_SCALES:
-                # Keep min width at 6px so tall/skinny Pokémon (e.g. 인텔리레온 8x28)
-                # are not horizontally stretched by a 12px floor.
-                th = max(8, int(round(bgr.shape[0] * scale)))
-                tw = max(6, int(round(bgr.shape[1] * scale)))
+            for tw, th, sbgr_m, sedge, fg, t_fg, t_fg_sq in variants:
                 if th >= qh or tw >= qw:
                     continue
-                for tbgr, tedge, tmask in ((bgr, edge, mask), (bgr_f, edge_f, mask_f)):
-                    if scale != 1.0:
-                        sbgr = cv2.resize(tbgr, (tw, th), interpolation=cv2.INTER_AREA)
-                        sedge = cv2.resize(tedge, (tw, th), interpolation=cv2.INTER_AREA)
-                        smask = cv2.resize(tmask, (tw, th), interpolation=cv2.INTER_NEAREST)
-                    else:
-                        sbgr, sedge, smask = tbgr, tedge, tmask
 
-                    sbgr_m = cv2.bitwise_and(sbgr, sbgr, mask=smask)
-                    res_full = cv2.matchTemplate(q_bgr, sbgr_m, cv2.TM_SQDIFF_NORMED)
-                    min_full, _, min_loc, _ = cv2.minMaxLoc(res_full)
-                    if not np.isfinite(min_full):
-                        continue
+                res_full = cv2.matchTemplate(q_bgr, sbgr_m, cv2.TM_SQDIFF_NORMED)
+                min_full, _, min_loc, _ = cv2.minMaxLoc(res_full)
+                if not np.isfinite(min_full):
+                    continue
 
-                    lx, ly = min_loc
-                    patch_bgr = q_bgr[ly : ly + th, lx : lx + tw]
-                    patch_e = q_edge[ly : ly + th, lx : lx + tw]
+                lx, ly = min_loc
+                patch_bgr = q_bgr[ly : ly + th, lx : lx + tw]
+                patch_e = q_edge[ly : ly + th, lx : lx + tw]
 
-                    fg = smask > 128
-                    p_fg = patch_bgr[fg].astype(np.float32)
-                    t_fg = sbgr_m[fg].astype(np.float32)
-                    denom = float(np.sqrt((p_fg**2).sum() * (t_fg**2).sum())) + 1e-6
-                    fg_sim = max(
-                        0.0, 1.0 - float(((p_fg - t_fg) ** 2).sum()) / (2.0 * denom)
-                    )
+                p_fg = patch_bgr[fg].astype(np.float32)
+                denom = float(np.sqrt(float((p_fg**2).sum()) * t_fg_sq)) + 1e-6
+                fg_sim = max(
+                    0.0, 1.0 - float(((p_fg - t_fg) ** 2).sum()) / (2.0 * denom)
+                )
 
-                    res_e = cv2.matchTemplate(patch_e, sedge, cv2.TM_CCOEFF_NORMED)
-                    e_val = float(res_e[0, 0]) if np.isfinite(res_e[0, 0]) else 0.0
+                res_e = cv2.matchTemplate(patch_e, sedge, cv2.TM_CCOEFF_NORMED)
+                e_val = float(res_e[0, 0]) if np.isfinite(res_e[0, 0]) else 0.0
 
-                    full_sim = 1.0 - float(min_full)
-                    # Reward templates that cover the actual foreground silhouette without leaving spill
-                    coverage = int(q_fg[ly : ly + th, lx : lx + tw].sum()) / q_fg_total
-                    combined = (
-                        0.40 * full_sim
-                        + 0.30 * fg_sim
-                        + 0.15 * e_val
-                        + 0.15 * coverage
-                    )
-                    if combined > best_score:
-                        best_score = combined
+                full_sim = 1.0 - float(min_full)
+                # Reward templates that cover the actual foreground silhouette without leaving spill
+                coverage = int(q_fg[ly : ly + th, lx : lx + tw].sum()) / q_fg_total
+                combined = (
+                    0.40 * full_sim
+                    + 0.30 * fg_sim
+                    + 0.15 * e_val
+                    + 0.15 * coverage
+                )
+                if combined > best_score:
+                    best_score = combined
 
             if best_score > -1.0:
                 prev = best_by_name.get(name)

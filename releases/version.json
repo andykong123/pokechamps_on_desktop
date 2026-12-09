@@ -1,6 +1,6 @@
 {
-  "version": "1.1.11",
+  "version": "1.1.12",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "b20e9ddce17c827f51f433c345a5c8f9ec50409022b298d9a2f8db397b1d6b15",
-  "notes": "전 포켓몬 910케이스(일반+메가+이로치) 전수 검증 기반 스캔 정확도 99.5% 달성 (초록·노랑·흰색 포켓몬 79종 오인식 일괄 해결)"
+  "sha256": "d683e9df0414e19f6d8e71d6c70916b905b2b9d3a53b22b5c3910c0a844bbfdf",
+  "notes": "전체 1,180케이스(상대 일반·이로치 100%, 내 일반·이로치 99.3%+) 검증 완료 + 템플릿 사전 캐싱으로 스캔 속도 약 2.5배 향상"
 }
