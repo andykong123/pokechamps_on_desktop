@@ -126,6 +126,7 @@ def build_scrcpy_args(
         args.append(f"--new-display={vd_preset.spec}")
     else:
         args.append("--new-display")
+    args.append("--no-vd-system-decorations")
 
     if not options.close_app_on_exit:
         args.append("--no-vd-destroy-content")

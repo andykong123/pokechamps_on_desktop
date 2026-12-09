@@ -144,6 +144,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "-s",
                 "R3CT80ABCDE",
                 "--new-display",
+                "--no-vd-system-decorations",
                 "--start-app=jp.pokemon.pokemonchampions",
                 "--max-fps=120",
                 "--video-bit-rate=20M",
