@@ -94,18 +94,28 @@ def _prep_query(crop: Image.Image, *, side: str) -> tuple[np.ndarray, np.ndarray
             if len(xs) > 0:
                 bg[y, : int(xs[0])] = True
     else:
-        bg = (b > 155) & ((b - r) > 30) & ((b - g) > 30)
-        lime = (g > 155) & ((g - b) > 55)
+        # Periwinkle/lavender player HP card background (r~115-165, g~115-165, b~200-255).
+        # Requiring r > 95 & g > 95 preserves teal/navy/blue Pokémon (인텔리레온, 갸라도스, 개굴닌자, 루카리오).
+        bg = (r > 95) & (g > 95) & (b > 180) & ((b - r) > 35) & ((b - g) > 35)
+        # Lime-green HUD border has g >= r (or r - g < 25), preserving bright yellow/orange Pokémon.
+        lime = (g > 150) & ((g - b) > 50) & ((r - g) < 25)
+        # Mask top arena outside the card (above the top horizontal lime border)
+        for x in range(w):
+            ys = np.where(lime[: int(h * 0.22), x])[0]
+            if len(ys) > 0:
+                bg[: int(ys[-1]) + 2, x] = True
+            else:
+                bg[: int(h * 0.14), x] = True
+        # Mask left slanted border and everything left of it
         for y in range(h):
             xs = np.where(lime[y, : int(w * 0.55)])[0]
             if len(xs) > 0:
                 bg[y, : int(xs[-1]) + 2] = True
-            elif y < int(h * 0.15):
-                bg[y, :] = True
-        for x in range(w):
-            ys = np.where(lime[int(h * 0.75) :, x])[0]
+        # Mask bottom-right HP bar green frame
+        for x in range(int(w * 0.50), w):
+            ys = np.where(lime[int(h * 0.55) :, x])[0]
             if len(ys) > 0:
-                bg[int(h * 0.75) + int(ys[0]) :, x] = True
+                bg[int(h * 0.55) + int(ys[0]) :, x] = True
         bg |= (r > 215) & (g > 220) & (b > 200)
     rgb[bg] = 0
 
@@ -196,13 +206,17 @@ class PokemonIconMatcher:
 
         q_bgr, q_edge = _prep_query(crop, side=side)
         qh, qw = q_bgr.shape[:2]
+        q_fg = q_bgr.sum(axis=2) > 45
+        q_fg_total = max(1, int(q_fg.sum()))
 
         best_by_name: dict[str, IconMatch] = {}
         for pid, name, bgr, edge, mask, bgr_f, edge_f, mask_f in self._entries:
             best_score = -1.0
             for scale in _MATCH_SCALES:
-                th = max(12, int(round(bgr.shape[0] * scale)))
-                tw = max(12, int(round(bgr.shape[1] * scale)))
+                # Keep min width at 6px so tall/skinny Pokémon (e.g. 인텔리레온 8x28)
+                # are not horizontally stretched by a 12px floor.
+                th = max(8, int(round(bgr.shape[0] * scale)))
+                tw = max(6, int(round(bgr.shape[1] * scale)))
                 if th >= qh or tw >= qw:
                     continue
                 for tbgr, tedge, tmask in ((bgr, edge, mask), (bgr_f, edge_f, mask_f)):
@@ -235,7 +249,14 @@ class PokemonIconMatcher:
                     e_val = float(res_e[0, 0]) if np.isfinite(res_e[0, 0]) else 0.0
 
                     full_sim = 1.0 - float(min_full)
-                    combined = 0.45 * full_sim + 0.35 * fg_sim + 0.20 * e_val
+                    # Reward templates that cover the actual foreground silhouette without leaving spill
+                    coverage = int(q_fg[ly : ly + th, lx : lx + tw].sum()) / q_fg_total
+                    combined = (
+                        0.40 * full_sim
+                        + 0.30 * fg_sim
+                        + 0.15 * e_val
+                        + 0.15 * coverage
+                    )
                     if combined > best_score:
                         best_score = combined
 

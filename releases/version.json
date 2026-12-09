@@ -1,6 +1,6 @@
 {
-  "version": "1.1.9",
+  "version": "1.1.10",
   "download_url": "https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip",
-  "sha256": "c8826ad1ccfce4562332db93f7d96a90a7f8d730d6685b83ede20d5219d4e5dc",
-  "notes": "통합창 '포켓몬 저장' 버튼 추가 (공격측 특성·성격·도구·노력치·기술 빌드 로컬 저장 및 스캔 시 자동 불러오기)"
+  "sha256": "774e697897578029429c106bb526ca1c640d155febce5800e921d3916581eec4",
+  "notes": "세로형·파란색 포켓몬(인텔리레온 등) 스캔 정확도 대폭 개선 (크로마키 정교화 + 비율 왜곡 제거 + 실루엣 커버리지 가중치)"
 }
