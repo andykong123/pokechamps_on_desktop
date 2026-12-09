@@ -1,85 +1,108 @@
 # Pokémon Champions PC Launcher
 
-안드로이드 스마트폰의 **포켓몬 챔피언스(`jp.pokemon.pokemonchampions`)**를 PC에서 쾌적하게 플레이하고, 데미지 계산기까지 한 창에서 함께 쓰기 위한 경량 로컬 Windows 데스크톱 런처입니다.
+[![Platform](https://img.shields.io/badge/Platform-Windows%2011%20(64--bit)-0078D4?style=flat-square&logo=windows)](https://github.com/andykong123/pokechamps_on_desktop)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![scrcpy](https://img.shields.io/badge/scrcpy-v5.0.1%20Local-059669?style=flat-square)](https://github.com/Genymobile/scrcpy)
+[![Telemetry](https://img.shields.io/badge/Telemetry-Zero%20Outbound-1E293B?style=flat-square)](#security--privacy)
 
-## 주요 기능
+> ### Windows 바로 실행 파일 다운로드
+> 별도 Python 설치 없이 바로 실행할 수 있는 패키징 버전입니다 (`PokeChampsLauncher.exe` + 공식 `scrcpy`/`adb` 포함).
+>
+> **[⬇️ PokeChampsLauncher_Windows.zip 다운로드 (약 89MB)](https://github.com/andykong123/pokechamps_on_desktop/raw/main/releases/PokeChampsLauncher_Windows.zip)**
+>
+> 압축 해제 → `PokeChampsLauncher.exe` 실행 → 처음 연결 시 우측 상단 **`? 연결 방법 안내`** 버튼을 따라 USB 또는 무선 디버깅을 연결하세요.
 
-- **일체형 게임 + 데미지 계산기 창 (`UnifiedGameWindow`)**
-  - 좌측 `scrcpy` 가상 디스플레이(`--new-display`)와 우측 내장 WebView2(`https://damage-calc.com/`) 패널을 **0px 간격의 단일 Windows 창**으로 통합합니다.
-  - 창 위치/크기를 `config.json`에 자동 저장·복원하며, 게임 진입 시 세로→가로 회전이 일어나도 빈 여백 없이 게임 화면을 자동으로 꽉 채웁니다.
-- **순수 로컬 아이콘 기반 포켓몬 스캔 (`포켓몬 스캔`)**
-  - 외부 AI API나 OCR 없이, 배틀 HP 바의 포켓몬 아이콘만 분석해 내장 OpenCV 템플릿 DB(**총 539개**: 챔피언스 272종 일반 + 267종 이로치, 메가진화 42종 포함)와 100% 로컬 매칭합니다.
-  - 상대나 내 포켓몬에 닉네임(별명)이 붙어 있어도 전혀 혼동하지 않으며, 상단 바에 Top-3 후보 원클릭 보정 칩을 제공합니다.
-- **WebView2 CDP 직접 주입 (OS 마우스·클립보드 미사용)**
-  - 스캔된 포켓몬을 Windows 마우스 커서 이동이나 클립보드 덮어쓰기 없이 WebView2 내부 Chrome DevTools Protocol(`Input.dispatchMouseEvent` / `Input.insertText`)로 계산기에 직접 입력합니다.
-  - 계산기의 **간단 모드 / 확장 모드(4탭)**를 자동 판별하며, 확장 모드에서는 `공격측` → `방어측` 입력 후 **`대미지` 탭으로 자동 이동**합니다.
-- **포켓몬 챔피언스 최적화 실행 옵션**
-  - 가상 디스플레이 독립 실행(`--new-display` + `--start-app=jp.pokemon.pokemonchampions`)
-  - 종료 시 스마트폰에서도 포챔스 앱 함께 끄기(`adb shell am force-stop`, 체크 해제 시 `--no-vd-destroy-content`로 유지)
-  - 스마트폰 화면 끄기(`--turn-screen-off`), 유선/무선 자동 잠금 방지(`--stay-awake`, `--screen-off-timeout=3600`), 실행 전 스마트폰 잠금 상태 사전 안내
-  - 우클릭/휠클릭 실수 튕김 방지(`--mouse-bind=----:bhsn`, `Shift+클릭` 유지), 한글 키보드 지원(`--keyboard=uhid`)
-- **유선/무선 디버깅 & 초보자용 연결 가이드**
-  - USB 및 Android 11+ 무선 디버깅 페어링(`adb pair`), 무선 연결(`adb connect`), `USB→무선 전환`, `앱 목록 불러오기`(`scrcpy --list-apps`), 상단 `? 연결 방법 안내` 창을 제공합니다.
+---
 
-## 보안 및 동작 원칙
+안드로이드 스마트폰의 **포켓몬 챔피언스(`jp.pokemon.pokemonchampions`)**를 PC에서 가상 디스플레이로 독립 실행하고, 내장 데미지 계산기(`damage-calc.com`)와 **로컬 아이콘·기술 자동 스캔 + WebView2 CDP 직접 주입**을 하나의 창으로 통합한 경량 Windows 데스크톱 런처입니다.
 
-- **런처 자체 외부 통신 제로**: 텔레메트리, 로그 전송, 자동 업데이트 등 외부 서버로 데이터를 보내는 코드가 전혀 없습니다. (내장 계산기 패널은 사용자가 사용하는 `https://damage-calc.com/`만 로드합니다.)
-- **공식 바이너리만 로컬 호출**: `bin/` 폴더에 배치한 공식 `adb.exe` 및 `scrcpy.exe`만 로컬 서브프로세스로 실행합니다.
-- **투명한 CLI 로그 콘솔**: 하단 콘솔을 펼치면 실제 실행되는 `adb` / `scrcpy` 명령어와 출력 로그를 실시간으로 확인할 수 있습니다.
+## Architecture
 
-## 폴더 구조
+```mermaid
+flowchart LR
+    Phone["Android Phone\n(Pokémon Champions)"] <-->|"USB / Wireless ADB\n(--new-display)"| Scrcpy["scrcpy.exe\n(Virtual Display)"]
+    Launcher["LauncherApp\n(CustomTkinter)"] -->|"Subprocess + am force-stop"| Scrcpy
+    Launcher -->|"Win32 SetParent\n(0px Seamless Host)"| Unified["UnifiedGameWindow"]
+    Scrcpy -.->|"Embedded Left Pane"| Unified
+    WebView["WebView2 Process\n(damage-calc.com)"] -.->|"Embedded Right Pane"| Unified
+    Unified -->|"100% Local OpenCV\n(539 Normal+Shiny Icons)"| Matcher["PokemonIconMatcher"]
+    Unified -->|"WinRT Korean OCR\n(920 Official Moves)"| MoveOCR["MoveScanner"]
+    Matcher & MoveOCR -->|"JSON stdin IPC\n(Zero OS Mouse / Clipboard)"| CDP["CoreWebView2 CDP\n(Input.dispatchMouseEvent / insertText)"]
+    CDP --> WebView
+```
+
+## Key Features
+
+| 영역 | 기능 | 구현 방식 |
+| :--- | :--- | :--- |
+| **일체형 게임 창** | `scrcpy` + `damage-calc.com` 단일 Windows 창 통합 | 64비트 Win32 `SetParent` + `WS_CLIPCHILDREN` + `AttachThreadInput`, 창 위치/크기 자동 저장 및 세로→가로 회전 자동 리사이즈 |
+| **포켓몬 자동 스캔** | 닉네임(별명)에 무관한 HP 바 아이콘 100% 로컬 인식 | OpenCV 실루엣+전경+엣지 결합 매칭, **539개 템플릿**(챔피언스 272종 일반 + 270종 PokéAPI 도감번호 기준 HSV LUT 이로치, 메가진화 42종 포함) + Top-3 원클릭 보정 칩 |
+| **기술 4칸 자동 입력** | 배틀 기술 목록 열림 감지 시 공격측 기술 자동 반영 | <2ms 픽셀 휴리스틱 + Windows 11 내장 WinRT 한글 OCR + 920종 공식 한글 기술 사전(자모 유사도 매칭), 확장 모드 `변화기 보기` 자동 체크 |
+| **Zero-Mouse CDP 주입** | OS 마우스 커서·클립보드 미사용 계산기 자동 입력 | `CoreWebView2.CallDevToolsProtocolMethodAsync` (`Input.dispatchMouseEvent`, `Input.insertText`, `mouseWheel`), 하단 `계산기` 탭 자동 복귀, 이미 일치하는 포켓몬·기술 자동 스킵, 입력 후 `대미지` 탭 이동 |
+| **안드로이드 최적화** | 폰은 꺼두고 PC에서만 쾌적하게 플레이 | `--new-display` 독립 실행, `--turn-screen-off`, `--stay-awake` + `--screen-off-timeout=3600`, `--mouse-bind=----:bhsn`, `--keyboard=uhid`, 종료 시 `adb shell am force-stop` 자동 종료 |
+| **유선/무선 연결** | USB & Android 11+ 무선 디버깅 원클릭 지원 | `adb pair`, `adb connect`, `USB→무선 전환`, `scrcpy --list-apps`, 실행 전 잠금 화면 사전 감지, 초보자용 `? 연결 방법 안내` 모달 |
+
+## Security & Privacy
+
+- **Zero Outbound Telemetry**: 런처 자체에는 외부 서버로 로그·사용 통계·업데이트 확인을 전송하는 코드가 전혀 없습니다. (내장 WebView2 패널은 사용자가 사용하는 `https://damage-calc.com/`만 로드합니다.)
+- **Official Binaries Only**: `bin/` 폴더에 배치된 공식 `adb.exe` 및 `scrcpy.exe`만 로컬 서브프로세스로 호출합니다.
+- **Transparent CLI Console**: 하단 접이식 로그 콘솔에서 실제 실행되는 `adb` / `scrcpy` 명령어와 출력 로그를 실시간으로 확인할 수 있습니다.
+
+## Repository Structure
 
 ```text
 pokechamps_on_desktop/
-├── main.py                              # 앱 진입점 (--calc-overlay 서브프로세스 분기 포함)
-├── requirements.txt                     # Python 의존성
-├── build_exe.ps1                        # 단일 .exe 빌드 스크립트
-├── config.json                          # 실행 시 자동 생성되는 로컬 설정 파일
-├── bin/                                 # 공식 scrcpy Windows 릴리즈 파일 배치 위치
-│   ├── scrcpy.exe
-│   ├── scrcpy-server
-│   ├── adb.exe
-│   └── (*.dll 파일들)
+├── main.py                                # Entry point (--calc-overlay child process routing)
+├── requirements.txt                       # Python dependencies
+├── build_exe.ps1                          # PyInstaller single-file .exe build script
+├── releases/
+│   └── PokeChampsLauncher_Windows.zip     # Ready-to-run Windows package (exe + bin/)
+├── bin/                                   # Official scrcpy Windows binaries (gitignored)
 ├── app/
-│   ├── paths.py                         # 개발/PyInstaller 빌드 겸용 경로 해석
-│   ├── config_manager.py                # config.json 로드/저장
-│   ├── presets.py                       # 화질/FPS 프리셋 및 scrcpy CLI 인자 조립
-│   ├── device_manager.py                # adb/scrcpy 서브프로세스 관리, 잠금 감지, am force-stop
-│   ├── win32_helper.py                  # 64비트 Win32 SetParent/Focus/SendInput 헬퍼
-│   ├── calc_overlay.py                  # 내장 WebView2 계산기 패널 & CDP 직접 주입 엔진
-│   ├── icon_matcher.py                  # OpenCV 기반 로컬 포켓몬 아이콘 매처 (일반+이로치)
+│   ├── paths.py                           # Dev / PyInstaller _MEIPASS path resolution
+│   ├── config_manager.py                  # Atomic local config.json persistence
+│   ├── presets.py                         # Quality/FPS/VD presets & scrcpy CLI builder
+│   ├── device_manager.py                  # adb/scrcpy subprocess, lockscreen check, force-stop
+│   ├── win32_helper.py                    # 64-bit Win32 SetParent / Focus / SendInput API
+│   ├── calc_overlay.py                    # Embedded WebView2 panel & CoreWebView2 CDP engine
+│   ├── icon_matcher.py                    # Local OpenCV normal+Shiny icon template matcher
+│   ├── move_scanner.py                    # Move-menu detector + Korean move OCR matcher
+│   ├── ocr_scanner.py                     # Windows 11 WinRT Korean OCR batch runner
 │   ├── data/
-│   │   └── pokemon_icon_db.json.gz      # 챔피언스 272종 일반+이로치 아이콘 템플릿 DB
+│   │   ├── pokemon_icon_db.json.gz        # 272 Champions Pokémon normal + Shiny icon DB (v6)
+│   │   └── moves_ko.json                  # 920 official Korean move names
 │   └── ui/
-│       ├── main_window.py               # CustomTkinter 다크 테마 메인 런처 UI
-│       ├── unified_game_window.py       # scrcpy + WebView2 일체형 단일 게임 창
-│       ├── connection_guide.py          # 초보자용 USB/무선 연결 방법 안내 모달
-│       ├── app_picker.py                # 설치된 Android 앱 선택 모달
-│       └── log_console.py               # 접이식 실시간 로그 콘솔
+│       ├── main_window.py                 # Dark-theme CustomTkinter launcher UI
+│       ├── unified_game_window.py         # Single OS host window (scrcpy + WebView2)
+│       ├── connection_guide.py            # Step-by-step USB/Wireless setup modal
+│       ├── app_picker.py                  # Installed Android app picker modal
+│       └── log_console.py                 # Collapsible real-time CLI log viewer
 └── tests/
-    └── test_core.py                     # 단위 테스트
+    └── test_core.py                       # Unit test suite (unittest)
 ```
 
-## 1. `bin/` 폴더 세팅 안내
+## Local Development & Build
 
-1. [공식 scrcpy GitHub Releases](https://github.com/Genymobile/scrcpy/releases)에서 최신 `scrcpy-win64-v*.zip`을 다운로드합니다.
-2. 압축을 풀어 내부 파일 전부(`scrcpy.exe`, `scrcpy-server`, `adb.exe`, 모든 `.dll` 파일)를 프로젝트 루트의 `bin/` 폴더에 복사합니다.
+### 1. Place Official `scrcpy` Binaries
+1. Download the latest `scrcpy-win64-v*.zip` from [Genymobile/scrcpy Releases](https://github.com/Genymobile/scrcpy/releases).
+2. Extract all files (`scrcpy.exe`, `scrcpy-server`, `adb.exe`, and all `.dll`s) into `bin/`.
 
-## 2. 개발 환경 실행 및 테스트
-
+### 2. Run & Test from Source
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+
+# Run unit tests
 python -m unittest discover -s tests -v
+
+# Launch app
 python main.py
 ```
 
-## 3. 단일 실행 파일(`.exe`) 빌드
-
+### 3. Build Single-File Executable
 ```powershell
 .\.venv\Scripts\Activate.ps1
 .\build_exe.ps1
 ```
-
-빌드가 완료되면 `dist\PokeChampsLauncher.exe`가 생성됩니다. 실행 시 같은 폴더의 `dist\bin\`에 공식 scrcpy 릴리즈 파일을 함께 두세요.
+Output is generated at `dist\PokeChampsLauncher.exe`. Place the official `scrcpy` release files in `dist\bin\` next to the executable (do **not** bundle personal `config.json` or `.calc_webview2/` when sharing).
