@@ -148,6 +148,7 @@ class TestScrcpyCommandBuilder(unittest.TestCase):
                 "--max-fps=120",
                 "--video-bit-rate=20M",
                 "--mouse-bind=----:bhsn",
+                "--no-mouse-hover",
                 "--keyboard=uhid",
                 "--turn-screen-off",
                 "--stay-awake",

@@ -143,6 +143,10 @@ def build_scrcpy_args(
     if options.block_mouse_shortcuts:
         args.append("--mouse-bind=----:bhsn")
 
+    # Never forward hover-only mouse motion (prevents Samsung DeX taskbar from popping up
+    # when hovering on the bottom black letterbox bar of the scrcpy window).
+    args.append("--no-mouse-hover")
+
     # Emulate physical HID keyboard so Android's Korean IME works (Hangul/English).
     if options.korean_keyboard_uhid:
         args.append("--keyboard=uhid")
